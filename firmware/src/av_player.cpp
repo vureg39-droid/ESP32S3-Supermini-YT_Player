@@ -1,0 +1,873 @@
+#include "av_player.h"
+#include <driver/i2s.h>
+#include <esp_heap_caps.h>
+#include <math.h>
+#include <string.h>
+
+AVPlayer* AVPlayer::_instance = nullptr;
+
+static constexpr uint8_t OSD_TOP_H    = 34;
+static constexpr uint8_t OSD_BOTTOM_H = 46;
+
+bool AVPlayer::begin(LGFX_ST7789* tft) {
+    _tft = tft;
+    _instance = this;
+    _initialized = false;
+    setVolume(_volume);
+
+    Serial.printf("[AV] Total PSRAM: %u bytes, Free PSRAM: %u bytes\n",
+                  ESP.getPsramSize(), ESP.getFreePsram());
+
+    for (int i = 0; i < VIDEO_RING_SLOTS; ++i) {
+        _videoSlots[i].data = (uint8_t*)heap_caps_malloc(VIDEO_MAX_FRAME_SZ, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!_videoSlots[i].data) {
+            Serial.printf("[AV] Failed to alloc video slot %d in PSRAM\n", i);
+            return false;
+        }
+        _videoSlots[i].len = 0;
+        _videoSlots[i].ptsMs = 0;
+        _videoSlots[i].ready = false;
+    }
+
+    _pushStageBuf = (uint8_t*)heap_caps_malloc(VIDEO_MAX_FRAME_SZ, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!_pushStageBuf) {
+        Serial.println("[AV] Failed to alloc push stage buffer in PSRAM");
+        return false;
+    }
+
+    _audioRing = (uint8_t*)heap_caps_malloc(AUDIO_RING_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!_audioRing) {
+        Serial.println("[AV] Failed to alloc audio ring buffer in PSRAM");
+        return false;
+    }
+
+    _ttsRingSize = TTS_RING_BYTES;
+    _ttsRing = (uint8_t*)heap_caps_malloc(_ttsRingSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!_ttsRing) {
+        _ttsRingSize = 49152;
+        _ttsRing = (uint8_t*)heap_caps_malloc(_ttsRingSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    if (!_ttsRing) {
+        _ttsRingSize = 32768;
+        _ttsRing = (uint8_t*)malloc(_ttsRingSize);
+    }
+    if (!_ttsRing) {
+        _ttsRingSize = 0;
+        Serial.println("[AV] Warning: TTS buffer alloc failed, continuing without TTS");
+    }
+
+    _frameBuf = (uint16_t*)heap_caps_malloc(TFT_WIDTH * TFT_HEIGHT * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!_frameBuf) {
+        Serial.println("[AV] Failed to alloc 320x240 RGB565 framebuffer in PSRAM");
+        return false;
+    }
+    memset(_frameBuf, 0, TFT_WIDTH * TFT_HEIGHT * sizeof(uint16_t));
+
+    initI2S();
+    _initialized = true;
+    Serial.printf("[AV] PSRAM buffers OK. Free PSRAM: %u bytes\n", ESP.getFreePsram());
+    return true;
+}
+
+void AVPlayer::initI2S() {
+    i2s_config_t i2s_cfg = {
+        .mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX),
+        .sample_rate = AUDIO_SAMPLE_RATE,
+        .bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT,
+        .channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT,
+        .communication_format = I2S_COMM_FORMAT_STAND_I2S,
+        .intr_alloc_flags = ESP_INTR_FLAG_LEVEL1,
+        .dma_buf_count = 8,
+        .dma_buf_len = 512,
+        .use_apll = false,
+        .tx_desc_auto_clear = true,
+        .fixed_mclk = 0
+    };
+
+    i2s_pin_config_t pin_cfg = {
+        .bck_io_num = I2S_BCLK_PIN,
+        .ws_io_num = I2S_LRC_PIN,
+        .data_out_num = I2S_DOUT_PIN,
+        .data_in_num = I2S_PIN_NO_CHANGE
+    };
+
+    i2s_driver_install(I2S_NUM_0, &i2s_cfg, 0, nullptr);
+    i2s_set_pin(I2S_NUM_0, &pin_cfg);
+    i2s_zero_dma_buffer(I2S_NUM_0);
+}
+
+void AVPlayer::startTasks() {
+    if (!_initialized) return;
+    xTaskCreatePinnedToCore(audioTaskEntry, "AV_Audio", 6144, this, 6, &_audioTaskHandle, 1);
+    xTaskCreatePinnedToCore(videoTaskEntry, "AV_Video", 16384, this, 4, &_videoTaskHandle, 1);
+}
+
+void AVPlayer::beginStream(const StreamMeta& meta) {
+    if (!_initialized) return;
+
+    // Stop active Core 1 A/V tasks and flush DMA cleanly before resetting buffers
+    if (_playing) {
+        endStream();
+    } else {
+        portENTER_CRITICAL(&_vMux);
+        _vHead = 0;
+        _vTail = 0;
+        _vCount = 0;
+        for (int i = 0; i < VIDEO_RING_SLOTS; ++i) _videoSlots[i].ready = false;
+        portEXIT_CRITICAL(&_vMux);
+
+        portENTER_CRITICAL(&_aMux);
+        _aHead = 0;
+        _aTail = 0;
+        _aCount = 0;
+        portEXIT_CRITICAL(&_aMux);
+    }
+
+    if (_frameBuf) {
+        memset(_frameBuf, 0, TFT_WIDTH * TFT_HEIGHT * sizeof(uint16_t));
+    }
+
+    _meta = meta;
+    _audioSamplesPlayed = 0;
+    _audioStarted = false;
+    _audioRebuffering = false;
+    _streamEnded = false;
+    _paused = false;
+    _actualFps = 0.0f;
+    _lastSyncOffsetMs = 0;
+    _fpsFrameCount = 0;
+    _fpsWindowStartMs = millis();
+    _streamBeginMs = millis();
+    _lastImgW = 0;
+    _lastImgH = 0;
+    _seekTargetSec = -1;
+    _lastOsdSec = 0xFFFFFFFFUL;
+    _lastSoundMs = 0;
+    _needFullClear = true;
+    _needClearMargins = true;
+    _playing = true;
+
+    triggerOSD(OSD_TIMEOUT_MS);
+}
+
+void AVPlayer::endStream() {
+    _playing = false;
+    _paused = false;
+    _osdVisible = false;
+    _seekTargetSec = -1;
+    _lastSoundMs = 0;
+    _actualFps = 0.0f;
+    _bassPulse = 0.0f;
+    _audioStarted = false;
+    _audioRebuffering = false;
+    _streamEnded = true;
+
+    uint32_t t0 = millis();
+    while (_videoTaskBusy && (millis() - t0 < 200)) {
+        delay(2);
+    }
+
+    portENTER_CRITICAL(&_vMux);
+    _vHead = 0;
+    _vTail = 0;
+    _vCount = 0;
+    for (int i = 0; i < VIDEO_RING_SLOTS; ++i) _videoSlots[i].ready = false;
+    portEXIT_CRITICAL(&_vMux);
+
+    portENTER_CRITICAL(&_aMux);
+    _aHead = 0;
+    _aTail = 0;
+    _aCount = 0;
+    portEXIT_CRITICAL(&_aMux);
+
+    if (_initialized) {
+        i2s_zero_dma_buffer(I2S_NUM_0);
+    }
+}
+
+void AVPlayer::setPaused(bool paused) {
+    _paused = paused;
+    if (paused && _initialized) {
+        i2s_zero_dma_buffer(I2S_NUM_0);
+    }
+    triggerOSD(OSD_TIMEOUT_MS);
+}
+
+bool AVPlayer::isAudioOutputActive() const {
+    if (_volume == 0) return false;
+    if (_ttsCount > 0) return true;
+    if (!_playing || _paused || !_audioStarted || _audioRebuffering) {
+        return false;
+    }
+    return (millis() - _lastSoundMs) <= 450;
+}
+
+void AVPlayer::setVolume(uint8_t vol) {
+    if (vol > 100) vol = 100;
+    _volume = vol;
+    if (vol == 0) {
+        _volQ15 = 0;
+        return;
+    }
+    // Natural perceptual hybrid dB curve: audible whisper at 2..20%, rich & distortion-free at 75..100%
+    float norm = (float)vol / 100.0f;
+    _volQ15 = (int32_t)(norm * (0.20f + 0.80f * norm) * 26200.0f);
+}
+
+void AVPlayer::triggerOSD(uint32_t durationMs) {
+    _osdVisible = true;
+    _osdDirty = true;
+    _osdExpireMs = millis() + durationMs;
+}
+
+bool AVPlayer::pushVideoFrame(const uint8_t* data, uint32_t len, uint32_t ptsMs) {
+    if (!_initialized || !_playing || !_pushStageBuf || !data || len == 0 || len > VIDEO_MAX_FRAME_SZ) return false;
+
+    // Copy 36KB frame OUTSIDE spinlock so Core 0 Wi-Fi/WDT interrupts are NEVER disabled!
+    memcpy(_pushStageBuf, data, len);
+
+    portENTER_CRITICAL(&_vMux);
+    if (_vCount >= VIDEO_RING_SLOTS) {
+        _vTail = (_vTail + 1) % VIDEO_RING_SLOTS;
+        _vCount--;
+    }
+    VideoSlot& slot = _videoSlots[_vHead];
+    if (slot.data) {
+        uint8_t* oldBuf = slot.data;
+        slot.data = _pushStageBuf;
+        _pushStageBuf = oldBuf;
+        slot.len = len;
+        slot.ptsMs = ptsMs;
+        slot.ready = true;
+        _vHead = (_vHead + 1) % VIDEO_RING_SLOTS;
+        _vCount++;
+    }
+    portEXIT_CRITICAL(&_vMux);
+    return true;
+}
+
+uint32_t AVPlayer::pushAudioPCM(const uint8_t* data, uint32_t len, uint32_t /*ptsMs*/) {
+    if (!_initialized || !_audioRing || !_playing || !data || len == 0) return 0;
+
+    portENTER_CRITICAL(&_aMux);
+    uint32_t freeSpace = AUDIO_RING_BYTES - _aCount;
+    uint32_t toWrite = (len <= freeSpace) ? len : freeSpace;
+    toWrite &= ~1U;
+
+    if (toWrite > 0) {
+        uint32_t firstChunk = AUDIO_RING_BYTES - _aHead;
+        if (firstChunk > toWrite) firstChunk = toWrite;
+        memcpy(_audioRing + _aHead, data, firstChunk);
+        if (toWrite > firstChunk) {
+            memcpy(_audioRing, data + firstChunk, toWrite - firstChunk);
+        }
+        _aHead = (_aHead + toWrite) % AUDIO_RING_BYTES;
+        _aCount += toWrite;
+    }
+    portEXIT_CRITICAL(&_aMux);
+    return toWrite;
+}
+
+uint32_t AVPlayer::popAudioPCM(uint8_t* dst, uint32_t maxBytes) {
+    if (!_audioRing) return 0;
+    portENTER_CRITICAL(&_aMux);
+    uint32_t avail = _aCount;
+    uint32_t toRead = (maxBytes <= avail) ? maxBytes : avail;
+    toRead &= ~1U;
+
+    if (toRead > 0) {
+        uint32_t firstChunk = AUDIO_RING_BYTES - _aTail;
+        if (firstChunk > toRead) firstChunk = toRead;
+        memcpy(dst, _audioRing + _aTail, firstChunk);
+        if (toRead > firstChunk) {
+            memcpy(dst + firstChunk, _audioRing, toRead - firstChunk);
+        }
+        _aTail = (_aTail + toRead) % AUDIO_RING_BYTES;
+        _aCount -= toRead;
+    }
+    portEXIT_CRITICAL(&_aMux);
+    return toRead;
+}
+
+void AVPlayer::clearTts() {
+    if (!_ttsRing) return;
+    portENTER_CRITICAL(&_ttsMux);
+    _ttsHead = 0;
+    _ttsTail = 0;
+    _ttsCount = 0;
+    portEXIT_CRITICAL(&_ttsMux);
+}
+
+bool AVPlayer::isTtsActive() const {
+    return _ttsCount > 0;
+}
+
+uint32_t AVPlayer::pushTtsPCM(const uint8_t* data, uint32_t len, bool clearFirst) {
+    if (!_initialized || !_ttsRing || _ttsRingSize == 0 || !data || len == 0) return 0;
+    if (clearFirst) clearTts();
+
+    portENTER_CRITICAL(&_ttsMux);
+    uint32_t freeSpace = _ttsRingSize - _ttsCount;
+    uint32_t toWrite = (len <= freeSpace) ? len : freeSpace;
+    toWrite &= ~1U;
+
+    if (toWrite > 0) {
+        uint32_t firstChunk = _ttsRingSize - _ttsHead;
+        if (firstChunk > toWrite) firstChunk = toWrite;
+        memcpy(_ttsRing + _ttsHead, data, firstChunk);
+        if (toWrite > firstChunk) {
+            memcpy(_ttsRing, data + firstChunk, toWrite - firstChunk);
+        }
+        _ttsHead = (_ttsHead + toWrite) % _ttsRingSize;
+        _ttsCount += toWrite;
+    }
+    portEXIT_CRITICAL(&_ttsMux);
+    return toWrite;
+}
+
+uint32_t AVPlayer::popTtsPCM(uint8_t* dst, uint32_t maxBytes) {
+    if (!_ttsRing || _ttsRingSize == 0) return 0;
+    portENTER_CRITICAL(&_ttsMux);
+    uint32_t avail = _ttsCount;
+    uint32_t toRead = (maxBytes <= avail) ? maxBytes : avail;
+    toRead &= ~1U;
+
+    if (toRead > 0) {
+        uint32_t firstChunk = _ttsRingSize - _ttsTail;
+        if (firstChunk > toRead) firstChunk = toRead;
+        memcpy(dst, _ttsRing + _ttsTail, firstChunk);
+        if (toRead > firstChunk) {
+            memcpy(dst + firstChunk, _ttsRing, toRead - firstChunk);
+        }
+        _ttsTail = (_ttsTail + toRead) % _ttsRingSize;
+        _ttsCount -= toRead;
+    }
+    portEXIT_CRITICAL(&_ttsMux);
+    return toRead;
+}
+
+uint8_t AVPlayer::getAudioBufferPct() const {
+    return (uint8_t)((_aCount * 100UL) / AUDIO_RING_BYTES);
+}
+
+uint32_t AVPlayer::getAudioClockMs() const {
+    uint64_t ms = (_audioSamplesPlayed * 1000ULL) / AUDIO_SAMPLE_RATE;
+    return (ms > 70) ? (uint32_t)(ms - 70) : 0;
+}
+
+uint32_t AVPlayer::getElapsedSec() const {
+    uint32_t el = _meta.startOffsetSec + (getAudioClockMs() / 1000);
+    if (_meta.durationSec > 0 && el > _meta.durationSec) {
+        el = _meta.durationSec;
+    }
+    return el;
+}
+
+void AVPlayer::setSeekTargetSec(int32_t targetSec) {
+    _seekTargetSec = targetSec;
+    triggerOSD(OSD_TIMEOUT_MS);
+}
+
+void AVPlayer::audioTaskEntry(void* arg) {
+    ((AVPlayer*)arg)->audioTaskLoop();
+}
+
+void AVPlayer::videoTaskEntry(void* arg) {
+    ((AVPlayer*)arg)->videoTaskLoop();
+}
+
+void AVPlayer::audioTaskLoop() {
+    constexpr uint32_t CHUNK_SAMPLES = 512;
+    constexpr uint32_t MONO_BYTES    = CHUNK_SAMPLES * sizeof(int16_t);
+    constexpr uint32_t PREBUF_BYTES  = (AUDIO_SAMPLE_RATE * 2 * AUDIO_PREBUFFER_MS) / 1000;
+    constexpr uint32_t REBUF_BYTES   = (AUDIO_SAMPLE_RATE * 2 * AUDIO_REBUFFER_MS) / 1000;
+
+    // Static BSS buffers (off the AV_Audio task stack -> eliminates stack overflow risk)
+    static int16_t monoBuf[CHUNK_SAMPLES];
+    static int16_t ttsBuf[CHUNK_SAMPLES];
+    static int16_t stereoBuf[CHUNK_SAMPLES * 2];
+    bool needFadeIn = true;
+    int32_t curGain = _volQ15;
+    int32_t duckQ15 = 32768;
+    // 2-pole low-pass filter (~138 Hz @ 22050 Hz) for real-time bass beat detection
+    constexpr float BASS_LP_ALPHA = 0.038f;
+    float bassLp1 = 0.0f;
+    float bassLp2 = 0.0f;
+    float bassAvg = 0.03f;
+
+    while (true) {
+        bool musicActive = (_playing && !_paused);
+        bool musicReady = false;
+
+        if (!musicActive) {
+            needFadeIn = true;
+            bassLp1 = 0.0f;
+            bassLp2 = 0.0f;
+            _bassPulse = 0.0f;
+        } else if (!_audioStarted) {
+            if (_aCount >= PREBUF_BYTES || (millis() - _streamBeginMs) > 850) {
+                _audioStarted = true;
+                _audioRebuffering = false;
+                needFadeIn = true;
+                musicReady = (_aCount >= MONO_BYTES);
+            } else {
+                _bassPulse = 0.0f;
+            }
+        } else if (_audioRebuffering) {
+            if (_aCount >= REBUF_BYTES) {
+                _audioRebuffering = false;
+                needFadeIn = true;
+                musicReady = (_aCount >= MONO_BYTES);
+            } else {
+                _bassPulse = 0.0f;
+            }
+        } else if (_aCount < MONO_BYTES) {
+            // Buffer depleted: pause cleanly and rebuffer instead of 43Hz stuttering
+            _audioRebuffering = true;
+            needFadeIn = true;
+            _bassPulse = 0.0f;
+        } else {
+            musicReady = true;
+        }
+
+        uint32_t ttsGot = (_ttsCount > 0 && _ttsRing) ? popTtsPCM((uint8_t*)ttsBuf, MONO_BYTES) : 0;
+        uint32_t ttsSamples = ttsGot / 2;
+
+        if (!musicReady && ttsSamples == 0) {
+            duckQ15 = 32768;
+            memset(stereoBuf, 0, sizeof(stereoBuf));
+            size_t written = 0;
+            i2s_write(I2S_NUM_0, stereoBuf, sizeof(stereoBuf), &written, portMAX_DELAY);
+            continue;
+        }
+
+        if (!musicReady) {
+            // Pure Chinese TTS pronunciation (music is idle, paused, or rebuffering)
+            int32_t targetGain = _volQ15;
+            for (uint32_t i = 0; i < CHUNK_SAMPLES; ++i) {
+                if (curGain != targetGain) {
+                    int32_t gDiff = targetGain - curGain;
+                    int32_t gStep = gDiff >> 7;
+                    if (gStep == 0) gStep = (gDiff > 0) ? 1 : -1;
+                    curGain += gStep;
+                }
+                int32_t s = 0;
+                if (i < ttsSamples) {
+                    s = ((int32_t)ttsBuf[i] * curGain) >> 15;
+                    if (s > 32767) s = 32767;
+                    else if (s < -32768) s = -32768;
+                }
+                stereoBuf[2 * i]     = (int16_t)s;
+                stereoBuf[2 * i + 1] = (int16_t)s;
+            }
+            if (ttsSamples > 0) _lastSoundMs = millis();
+            size_t written = 0;
+            i2s_write(I2S_NUM_0, stereoBuf, sizeof(stereoBuf), &written, portMAX_DELAY);
+            continue;
+        }
+
+        uint32_t got = popAudioPCM((uint8_t*)monoBuf, MONO_BYTES);
+        uint32_t samplesRead = got / 2;
+        int32_t targetGain = _volQ15;
+        int32_t targetDuck = (ttsSamples > 0 || _ttsCount > 0) ? 8192 : 32768;
+        if (needFadeIn) curGain = targetGain;
+
+        int32_t peakAbs = 0;
+        float bassSumSq = 0.0f;
+        uint32_t mixSamples = (samplesRead > ttsSamples) ? samplesRead : ttsSamples;
+        for (uint32_t i = 0; i < mixSamples; ++i) {
+            int32_t m = 0;
+            if (i < samplesRead) {
+                float rawF = (float)monoBuf[i];
+                int32_t rawAbs = monoBuf[i] < 0 ? -(int32_t)monoBuf[i] : (int32_t)monoBuf[i];
+                if (rawAbs > peakAbs) peakAbs = rawAbs;
+
+                // Isolate sub-bass / kick (<140 Hz) via cascaded 2-pole LPF
+                bassLp1 += BASS_LP_ALPHA * (rawF - bassLp1);
+                bassLp2 += BASS_LP_ALPHA * (bassLp1 - bassLp2);
+                bassSumSq += bassLp2 * bassLp2;
+                m = ((int32_t)monoBuf[i] * duckQ15) >> 15;
+            }
+
+            if (duckQ15 != targetDuck) {
+                int32_t dDiff = targetDuck - duckQ15;
+                int32_t dStep = dDiff >> 7;
+                if (dStep == 0) dStep = (dDiff > 0) ? 1 : -1;
+                duckQ15 += dStep;
+            }
+
+            // Zipper-free exponential gain slewing (~5.8ms tau => 95% settled in ~17ms, zero clicks/pops)
+            if (curGain != targetGain) {
+                int32_t gDiff = targetGain - curGain;
+                int32_t gStep = gDiff >> 7;
+                if (gStep == 0) gStep = (gDiff > 0) ? 1 : -1;
+                curGain += gStep;
+            }
+
+            int32_t t = (i < ttsSamples) ? (int32_t)ttsBuf[i] : 0;
+            int32_t mixed = m + t;
+            if (mixed > 32767) mixed = 32767;
+            else if (mixed < -32768) mixed = -32768;
+
+            int32_t gain = curGain;
+            if (needFadeIn && i < 64) {
+                gain = (curGain * (int32_t)i) >> 6;
+            }
+            int32_t s = (mixed * gain) >> 15;
+            if (s > 32767) s = 32767;
+            else if (s < -32768) s = -32768;
+            stereoBuf[2 * i]     = (int16_t)s;
+            stereoBuf[2 * i + 1] = (int16_t)s;
+        }
+        if (peakAbs > 90 || ttsSamples > 0) {
+            _lastSoundMs = millis();
+        }
+        // Adaptive bass transient / beat detector (only triggers on real bass hits)
+        if (samplesRead > 0) {
+            float bassRms = sqrtf(bassSumSq / (float)samplesRead) / 32768.0f;
+            bassAvg = bassAvg * 0.92f + bassRms * 0.08f;
+            if (bassAvg < 0.015f) bassAvg = 0.015f;
+
+            if (bassRms > 0.024f && bassRms > bassAvg * 1.24f) {
+                float denom = bassAvg * 0.85f;
+                if (denom < 0.040f) denom = 0.040f;
+                float pulse = (bassRms - bassAvg * 1.08f) / denom;
+                pulse *= (0.70f + 1.80f * bassRms);
+                if (pulse > 1.0f) pulse = 1.0f;
+                if (pulse > _bassPulse) _bassPulse = pulse;
+            } else {
+                float decayed = _bassPulse * 0.55f;
+                _bassPulse = (decayed < 0.02f) ? 0.0f : decayed;
+            }
+        }
+        // Feed PCM ring buffer for real-time FFT spectrum visualizer
+        uint32_t wp = _vizWritePos;
+        for (uint32_t i = 0; i < samplesRead; ++i) {
+            _vizRing[(wp + i) & (VIZ_RING_SZ - 1)] = monoBuf[i];
+        }
+        _vizWritePos = wp + samplesRead;
+        needFadeIn = false;
+
+        for (uint32_t i = mixSamples; i < CHUNK_SAMPLES; ++i) {
+            stereoBuf[2 * i]     = 0;
+            stereoBuf[2 * i + 1] = 0;
+        }
+
+        size_t written = 0;
+        i2s_write(I2S_NUM_0, stereoBuf, sizeof(stereoBuf), &written, portMAX_DELAY);
+        _audioSamplesPlayed += samplesRead;
+    }
+}
+
+int AVPlayer::jpegDrawCallback(JPEGDRAW* pDraw) {
+    AVPlayer* self = _instance;
+    if (!self || !self->_frameBuf || !self->_playing) return 0;
+
+    int16_t dstX = self->_frameOffsetX + pDraw->x;
+    int16_t dstY = self->_frameOffsetY + pDraw->y;
+    int16_t w = pDraw->iWidth;
+    int16_t h = pDraw->iHeight;
+    const uint16_t* src = pDraw->pPixels;
+
+    if (dstX >= TFT_WIDTH || dstY >= TFT_HEIGHT) return 1;
+    if (dstX + w > TFT_WIDTH) w = TFT_WIDTH - dstX;
+    if (dstY + h > TFT_HEIGHT) h = TFT_HEIGHT - dstY;
+    if (w <= 0 || h <= 0) return 1;
+
+    for (int16_t row = 0; row < h; ++row) {
+        int16_t y = dstY + row;
+        if (y >= 0 && y < TFT_HEIGHT) {
+            memcpy(self->_frameBuf + y * TFT_WIDTH + dstX, src + row * pDraw->iWidth, w * sizeof(uint16_t));
+        }
+    }
+    return 1;
+}
+
+void AVPlayer::videoTaskLoop() {
+    uint8_t* frameCopy = (uint8_t*)heap_caps_malloc(VIDEO_MAX_FRAME_SZ, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!frameCopy) frameCopy = (uint8_t*)malloc(VIDEO_MAX_FRAME_SZ);
+
+    while (true) {
+        if (!_playing || _meta.audioOnly || !frameCopy || !_frameBuf) {
+            _videoTaskBusy = false;
+            vTaskDelay(pdMS_TO_TICKS(15));
+            continue;
+        }
+
+        _videoTaskBusy = true;
+
+        if (!frameCopy) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+        if (_needFullClear && _tft) {
+            _needFullClear = false;
+            TftLockGuard lock;
+            _tft->startWrite();
+            _tft->fillScreen(TFT_BLACK);
+            _tft->endWrite();
+            _osdDirty = true;
+        }
+
+        if (_osdVisible && (int32_t)(millis() - _osdExpireMs) >= 0) {
+            _osdVisible = false;
+            _needClearMargins = true;
+        }
+
+        if (_osdVisible) {
+            uint32_t curSec = getElapsedSec();
+            if (curSec != _lastOsdSec) {
+                _lastOsdSec = curSec;
+                _osdDirty = true;
+            }
+        }
+
+        if (_osdVisible && _osdDirty && _osdDrawCb && _tft && _playing) {
+            _osdDirty = false;
+            TftLockGuard lock;
+            _osdDrawCb(_tft, this);
+        }
+
+            if (_paused && !_osdDirty) {
+                _videoTaskBusy = false;
+                vTaskDelay(pdMS_TO_TICKS(25));
+                continue;
+            }
+            if (!_audioStarted) {
+                _videoTaskBusy = false;
+                vTaskDelay(pdMS_TO_TICKS(10));
+                continue;
+            }
+
+        uint32_t len = 0;
+        uint32_t ptsMs = 0;
+        bool hasFrame = false;
+
+        // O(1) peek under spinlock (no 36KB memcpy while interrupts are disabled!)
+        portENTER_CRITICAL(&_vMux);
+        if (_vCount > 0) {
+            VideoSlot& slot = _videoSlots[_vTail];
+            if (slot.ready && slot.data && slot.len >= 4 && slot.len <= VIDEO_MAX_FRAME_SZ) {
+                len = slot.len;
+                ptsMs = slot.ptsMs;
+                hasFrame = true;
+            }
+        }
+        portEXIT_CRITICAL(&_vMux);
+
+        if (!hasFrame) {
+            _videoTaskBusy = false;
+            vTaskDelay(pdMS_TO_TICKS(4));
+            continue;
+        }
+
+        uint32_t audioMs = getAudioClockMs();
+        int32_t diff = (int32_t)ptsMs - (int32_t)audioMs;
+        _lastSyncOffsetMs = diff;
+
+        // Relieve ring pressure if buffer fills near capacity (prevents 0.2 FPS stalls)
+        bool highPressure = (_vCount >= (VIDEO_RING_SLOTS - 5));
+        if (!highPressure && diff > 14) {
+            _videoTaskBusy = false;
+            uint32_t waitMs = (diff > 30) ? 20 : (uint32_t)(diff - 4);
+            vTaskDelay(pdMS_TO_TICKS(waitMs));
+            continue;
+        }
+
+        // O(1) zero-copy buffer swap & pop under spinlock (~3 CPU instructions)
+        bool popped = false;
+        bool skipLate = (!highPressure && diff < -90);
+        portENTER_CRITICAL(&_vMux);
+        if (_vCount > 0) {
+            VideoSlot& slot = _videoSlots[_vTail];
+            if (skipLate && _vCount > 1) {
+                slot.ready = false;
+                _vTail = (_vTail + 1) % VIDEO_RING_SLOTS;
+                _vCount--;
+            } else if (slot.ready && slot.data && slot.len >= 4 && slot.len <= VIDEO_MAX_FRAME_SZ) {
+                len = slot.len;
+                uint8_t* tmp = slot.data;
+                slot.data = frameCopy;
+                frameCopy = tmp;
+                slot.ready = false;
+                _vTail = (_vTail + 1) % VIDEO_RING_SLOTS;
+                _vCount--;
+                popped = true;
+            } else {
+                slot.ready = false;
+                _vTail = (_vTail + 1) % VIDEO_RING_SLOTS;
+                _vCount--;
+            }
+        }
+        portEXIT_CRITICAL(&_vMux);
+
+        if (!popped) {
+            _videoTaskBusy = false;
+            continue;
+        }
+
+        if (_jpeg.openRAM(frameCopy, len, jpegDrawCallback)) {
+            int imgW = _jpeg.getWidth();
+            int imgH = _jpeg.getHeight();
+            _frameOffsetX = (TFT_WIDTH  - imgW) / 2;
+            _frameOffsetY = (TFT_HEIGHT - imgH) / 2;
+
+            if (_needClearMargins || imgW != _lastImgW || imgH != _lastImgH) {
+                _needClearMargins = false;
+                _lastImgW = imgW;
+                _lastImgH = imgH;
+                memset(_frameBuf, 0, TFT_WIDTH * TFT_HEIGHT * sizeof(uint16_t));
+            }
+
+            _jpeg.setPixelType(RGB565_BIG_ENDIAN);
+            _jpeg.decode(0, 0, 0);
+            _jpeg.close();
+
+            // Single continuous SPI DMA burst for the active video rectangle
+            int yStart = _osdVisible ? OSD_TOP_H : 0;
+            int yEnd   = _osdVisible ? (TFT_HEIGHT - OSD_BOTTOM_H) : TFT_HEIGHT;
+            int yH     = yEnd - yStart;
+            if (yH > 0 && _playing && _tft) {
+                TftLockGuard lock;
+                _tft->startWrite();
+                _tft->pushImage(0, yStart, TFT_WIDTH, yH,
+                                (const lgfx::swap565_t*)(_frameBuf + yStart * TFT_WIDTH));
+                _tft->endWrite();
+            }
+
+            _fpsFrameCount++;
+        }
+
+        _videoTaskBusy = false;
+
+        uint32_t now = millis();
+        uint32_t elapsed = now - _fpsWindowStartMs;
+        if (elapsed >= 1000) {
+            _actualFps = (_fpsFrameCount * 1000.0f) / (float)elapsed;
+            _fpsFrameCount = 0;
+            _fpsWindowStartMs = now;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+}
+
+// ============================================================================
+// 512-point Radix-2 FFT for Real-Time 32-Bar Music Spectrum Visualizer
+// ============================================================================
+bool AVPlayer::computeSpectrum(float* outBars, int numBars) {
+    if (!outBars || numBars <= 0) return false;
+    if (!_playing || _paused || !_audioStarted || _audioRebuffering || _volume == 0) {
+        for (int i = 0; i < numBars; ++i) outBars[i] = 0.0f;
+        return false;
+    }
+
+    constexpr int N = 512;
+    constexpr int MAX_VIZ_BARS = 32;
+    static bool s_fftInit = false;
+    static float s_win[N];
+    static float s_cos[N / 2];
+    static float s_sin[N / 2];
+    static float s_re[N];
+    static float s_im[N];
+    static int s_binLo[MAX_VIZ_BARS];
+    static int s_binHi[MAX_VIZ_BARS];
+    static int s_binInitCount = 0;
+
+    if (!s_fftInit) {
+        for (int i = 0; i < N; ++i) {
+            s_win[i] = 0.5f - 0.5f * cosf(6.2831853f * (float)i / (float)(N - 1));
+        }
+        for (int i = 0; i < N / 2; ++i) {
+            s_cos[i] = cosf(-6.2831853f * (float)i / (float)N);
+            s_sin[i] = sinf(-6.2831853f * (float)i / (float)N);
+        }
+        s_fftInit = true;
+    }
+
+    constexpr float binHz = (float)AUDIO_SAMPLE_RATE / (float)N;
+    constexpr float fMin = 65.0f;
+    constexpr float fMax = 8000.0f;
+    if (numBars <= MAX_VIZ_BARS && s_binInitCount != numBars) {
+        for (int b = 0; b < numBars; ++b) {
+            int lo = (int)ceilf(fMin * powf(fMax / fMin, (float)b / (float)numBars) / binHz);
+            int hi = (int)ceilf(fMin * powf(fMax / fMin, (float)(b + 1) / (float)numBars) / binHz);
+            if (lo < 1) lo = 1;
+            if (hi <= lo) hi = lo + 1;
+            if (hi > N / 2) hi = N / 2;
+            s_binLo[b] = lo;
+            s_binHi[b] = hi;
+        }
+        s_binInitCount = numBars;
+    }
+
+    uint32_t end = _vizWritePos;
+    if (end < (uint32_t)N) {
+        for (int i = 0; i < numBars; ++i) outBars[i] = 0.0f;
+        return false;
+    }
+
+    uint32_t p = end - (uint32_t)N;
+    for (int i = 0; i < N; ++i) {
+        s_re[i] = ((float)_vizRing[(p + i) & (VIZ_RING_SZ - 1)] / 32768.0f) * s_win[i];
+        s_im[i] = 0.0f;
+    }
+
+    // Bit-reversal permutation
+    for (int i = 1, j = 0; i < N; ++i) {
+        int bit = N >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j |= bit;
+        if (i < j) {
+            float t = s_re[i]; s_re[i] = s_re[j]; s_re[j] = t;
+        }
+    }
+
+    // Cooley-Tukey FFT
+    for (int len = 2; len <= N; len <<= 1) {
+        int step = N / len;
+        int half = len >> 1;
+        for (int i = 0; i < N; i += len) {
+            for (int k = 0; k < half; ++k) {
+                float wr = s_cos[k * step];
+                float wi = s_sin[k * step];
+                int a = i + k;
+                int b = a + half;
+                float xr = s_re[b] * wr - s_im[b] * wi;
+                float xi = s_re[b] * wi + s_im[b] * wr;
+                s_re[b] = s_re[a] - xr;
+                s_im[b] = s_im[a] - xi;
+                s_re[a] += xr;
+                s_im[a] += xi;
+            }
+        }
+    }
+
+    // Map FFT bins logarithmically from 65 Hz to 8000 Hz into numBars (using precomputed bin bounds)
+    constexpr float invNorm = 1.0f / (float)(N / 4);
+    for (int b = 0; b < numBars; ++b) {
+        int lo, hi;
+        if (b < MAX_VIZ_BARS && s_binInitCount == numBars) {
+            lo = s_binLo[b];
+            hi = s_binHi[b];
+        } else {
+            lo = (int)ceilf(fMin * powf(fMax / fMin, (float)b / (float)numBars) / binHz);
+            hi = (int)ceilf(fMin * powf(fMax / fMin, (float)(b + 1) / (float)numBars) / binHz);
+            if (lo < 1) lo = 1;
+            if (hi <= lo) hi = lo + 1;
+            if (hi > N / 2) hi = N / 2;
+        }
+
+        float maxE = 0.0f;
+        for (int k = lo; k < hi; ++k) {
+            float e = s_re[k] * s_re[k] + s_im[k] * s_im[k];
+            if (e > maxE) maxE = e;
+        }
+        float mag = sqrtf(maxE) * invNorm;
+        float db = 20.0f * log10f(mag + 1e-6f) + ((float)b * 11.0f / (float)numBars);
+        float lvl = (db + 56.0f) / 42.0f;
+        if (lvl < 0.0f) lvl = 0.0f;
+        if (lvl > 1.0f) lvl = 1.0f;
+        outBars[b] = lvl;
+    }
+    return true;
+}

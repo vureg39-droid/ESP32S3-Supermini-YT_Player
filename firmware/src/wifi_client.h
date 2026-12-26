@@ -1,0 +1,128 @@
+#pragma once
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WiFiUdp.h>
+#include "config.h"
+#include "protocol.h"
+#include "av_player.h"
+
+enum class NetStatus : uint8_t {
+    WIFI_CONNECTING = 0,
+    SERVER_DISCOVERING,
+    CONNECTED
+};
+
+struct NetEvent {
+    uint8_t type;
+    String  json;
+};
+
+struct ThumbPacket {
+    uint8_t  kind;       // 0 = list 64x36, 1 = music art 66x66
+    char     id[20];
+    uint8_t* jpeg;       // PSRAM-allocated, freed by consumer
+    uint32_t len;
+};
+
+struct TxItem {
+    uint8_t  type;
+    uint32_t ptsMs;
+    uint32_t len;
+    uint8_t* data;
+};
+
+class WifiStreamClient {
+public:
+    bool begin(AVPlayer* player);
+    void startTask();
+
+    NetStatus getStatus() const { return _status; }
+    bool isConnected() const { return _status == NetStatus::CONNECTED; }
+    int8_t getRssi() const { return (WiFi.status() == WL_CONNECTED) ? (int8_t)WiFi.RSSI() : -100; }
+    float getRxKbps() const { return _rxKbps; }
+    String getServerIp() const { return _serverIp; }
+
+    bool sendPacket(uint8_t type, const void* data, uint32_t len, uint32_t ptsMs = 0);
+    bool sendSearch(const String& query);
+    bool sendSuggest(const String& query, bool openList = false);
+    bool sendPlay(const String& id, const String& url, const String& title);
+    bool sendRequestHistory();
+    bool sendRequestRecommend();
+    bool sendRequestWeather();
+    bool sendRequestFavorites();
+    bool sendToggleFavorite(const String& id, const String& title, const String& channel, const String& durationStr, const String& url);
+    bool sendRequestRadio();
+    bool sendRequestPcStats();
+    bool sendRequestPcApps();
+    bool sendRequestPcQuick();
+    bool sendPcAppExec(const String& id, const char* action);
+    bool sendPcQuickCmd(const char* cmd);
+    bool sendSettingUpdate(const String& jsonPatch);
+    bool sendTtsRequest(const String& text, const char* lang = "zh-CN");
+    bool sendStop();
+    bool sendVolume(uint8_t vol);
+    bool sendSeek(uint32_t targetSec);
+    bool sendTelemetry(const char* uiState);
+
+    bool popEvent(NetEvent& outEvt);
+    bool popThumb(ThumbPacket& outThumb);
+
+private:
+    static constexpr int UDP_FRAME_SLOTS = 4;
+
+    struct UdpFrameSlot {
+        uint8_t* buf;
+        uint16_t frameId;
+        uint32_t ptsMs;
+        uint16_t totalLen;
+        uint32_t chunkMask;
+        uint32_t expectedMask;
+        uint32_t lastUpdateMs;
+        bool     active;
+    };
+
+    AVPlayer*     _player = nullptr;
+    WiFiClient    _tcp;
+    WiFiUDP       _udp;
+    int           _udpVidFd = -1;
+    QueueHandle_t _evtQueue    = nullptr;
+    QueueHandle_t _thumbQueue  = nullptr;
+    QueueHandle_t _txQueue     = nullptr;
+    TaskHandle_t  _taskHandle  = nullptr;
+
+    volatile NetStatus _status = NetStatus::WIFI_CONNECTING;
+    String        _serverIp;
+    uint16_t      _serverPort = SERVER_TCP_PORT;
+
+    // Non-blocking TCP stream parser state
+    uint8_t*      _rxBuf = nullptr;
+    uint8_t*      _sockBuf = nullptr;
+    uint8_t*      _udpPktBuf = nullptr;
+    uint8_t       _hdrBuf[12]{};
+    uint8_t       _hdrPos = 0;
+    uint32_t      _payPos = 0;
+    PacketHeader  _curHdr{};
+    bool          _readingPayload = false;
+
+    uint32_t      _rxBytesAccum = 0;
+    uint32_t      _rxWindowStartMs = 0;
+    volatile float _rxKbps = 0.0f;
+
+    UdpFrameSlot  _udpSlots[UDP_FRAME_SLOTS]{};
+
+    static void taskEntry(void* arg);
+    void taskLoop();
+
+    void ensureWifi();
+    bool discoverServer();
+    bool connectTcp();
+    bool initUdpVideoSocket();
+    void resetTcpParser();
+    bool feedTcpBytes(const uint8_t* data, uint32_t len);
+    int  drainUdpVideo();
+    void flushTxQueue();
+    void clearTxQueue();
+    bool writePacketDirect(uint8_t type, const void* data, uint32_t len, uint32_t ptsMs = 0);
+    void handlePacket(const PacketHeader& hdr, const uint8_t* payload);
+    void pushEvent(uint8_t type, const uint8_t* payload, uint32_t len);
+};
