@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <title>ESP32-S3 YouTube Studio</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23E11D48'/%3E%3Cpath d='M12 9v14l12-7z' fill='white'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- Toast Feedback -->
+  <div id="flash" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- App Shell -->
+  <div class="app-shell">
+    <!-- Desktop Sidebar / Mobile Header -->
+    <aside class="sidebar" aria-label="Điều hướng chính">
+      <div class="brand-block">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+          </span>
+          <div class="brand-copy">
+            <span class="brand-name">ESP32-S3</span>
+            <span class="brand-sub">YouTube Player</span>
+          </div>
+        </div>
+        <div class="status-pill" id="statusChip" title="Trạng thái kết nối ESP32-S3">
+          <span class="dot offline" id="espDot" aria-hidden="true"></span>
+          <span id="espStatusText">Đang chờ ESP32...</span>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="tabBar" aria-label="Danh mục">
+        <button type="button" class="nav-btn active" data-t="results">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <span>Tìm kiếm</span>
+        </button>
+        <button type="button" class="nav-btn" data-t="recommend">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+          <span>Đề xuất</span>
+        </button>
+        <button type="button" class="nav-btn" data-t="radio">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>
+          <span>Radio</span>
+        </button>
+        <button type="button" class="nav-btn" data-t="favorites">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          <span>Yêu thích</span>
+          <span class="nav-cnt" id="cntFav">0</span>
+        </button>
+        <button type="button" class="nav-btn" data-t="history">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>Lịch sử</span>
+          <span class="nav-cnt" id="cntHist">0</span>
+        </button>
+        <button type="button" class="nav-btn" data-t="pc">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          <span>Điều khiển PC</span>
+        </button>
+        <button type="button" class="nav-btn" data-t="settings">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>Cài đặt</span>
+        </button>
+        <button type="button" class="nav-btn" data-t="stats">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>Thông số</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="live-chip mono" id="chipStats">Chưa kết nối</div>
+      </div>
+    </aside>
+
+    <!-- Primary Content Area -->
+    <div class="workspace">
+      <header class="search-header">
+        <div id="offBanner" class="off-banner" hidden>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span>Thiết bị ESP32-S3 đang ngoại tuyến hoặc đang kết nối lại...</span>
+        </div>
+
+        <form class="search-bar" id="searchForm">
+          <div class="search-input-wrap">
+            <svg class="search-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <label class="sr-only" for="q">Tìm kiếm hoặc dán link YouTube</label>
+            <input type="text" id="q" placeholder="Tìm video hoặc dán link YouTube (https://youtu.be/...)" enterkeyhint="search" autocomplete="off" />
+          </div>
+          <button type="submit" class="btn btn-primary" id="btnGo">Tìm</button>
+          <button type="button" class="btn btn-secondary" id="btnDirect" title="Phát trực tiếp link hoặc từ khóa lên ESP32">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+            <span>Phát ngay</span>
+          </button>
+        </form>
+      </header>
+
+      <main class="main-wrap">
+        <!-- Dynamic List Tab Container -->
+        <section id="tabList" aria-label="Danh sách nội dung"></section>
+
+        <!-- Settings Tab -->
+        <section id="tabSettings" class="settings-grid" hidden>
+          <div class="panel-box">
+            <div class="panel-head">
+              <h2>Chế độ phát &amp; Màn hình</h2>
+            </div>
+            <div class="field-label">Tỉ lệ khung hình TFT (320×240)</div>
+            <div class="seg-group" id="scaleModeGroup" role="group" aria-label="Tỉ lệ khung hình">
+              <button type="button" class="seg-btn" data-scale="fit"><b>Giữ tỉ lệ gốc</b><small>Không méo hình</small></button>
+              <button type="button" class="seg-btn" data-scale="stretch"><b>Tràn màn hình</b><small>Lấp đầy 320×240</small></button>
+              <button type="button" class="seg-btn" data-scale="crop"><b>Phóng to cắt viền</b><small>Tràn &amp; đúng tỉ lệ</small></button>
+            </div>
+
+            <div class="set-list">
+              <label class="set-row" for="setPlayMode">
+                <span>Chế độ mặc định</span>
+                <select id="setPlayMode">
+                  <option value="video">Video (Hình + Tiếng)</option>
+                  <option value="music">Nhạc (Chỉ âm thanh + FFT)</option>
+                </select>
+              </label>
+              <label class="set-row" for="setSeekStep">
+                <span>Bước tua video</span>
+                <select id="setSeekStep">
+                  <option value="10">10 giây</option>
+                  <option value="15">15 giây</option>
+                  <option value="30">30 giây</option>
+                </select>
+              </label>
+              <label class="set-row" for="setAutoNext">
+                <span>Tự phát bài kế tiếp</span>
+                <input type="checkbox" id="setAutoNext" class="switch" />
+              </label>
+              <label class="set-row" for="setNorm">
+                <span>Cân bằng âm lượng (dynaudnorm)</span>
+                <input type="checkbox" id="setNorm" class="switch" />
+              </label>
+              <label class="set-row" for="setSponsor">
+                <span>Tự bỏ qua quảng cáo (SponsorBlock)</span>
+                <input type="checkbox" id="setSponsor" class="switch" />
+              </label>
+              <label class="set-row" for="setCity">
+                <span>Thành phố thời tiết</span>
+                <select id="setCity">
+                  <option value="Tự động">Tự động (theo IP)</option>
+                  <option value="Hà Nội">Hà Nội</option>
+                  <option value="TP. Hồ Chí Minh">TP. Hồ Chí Minh</option>
+                  <option value="Đà Nẵng">Đà Nẵng</option>
+                  <option value="Hải Phòng">Hải Phòng</option>
+                  <option value="Cần Thơ">Cần Thơ</option>
+                  <option value="Huế">Huế</option>
+                  <option value="Nha Trang">Nha Trang</option>
+                  <option value="Đà Lạt">Đà Lạt</option>
+                  <option value="Vũng Tàu">Vũng Tàu</option>
+                  <option value="Nghệ An">Nghệ An</option>
+                  <option value="Thanh Hóa">Thanh Hóa</option>
+                  <option value="Quảng Ninh">Quảng Ninh</option>
+                  <option value="Bắc Ninh">Bắc Ninh</option>
+                  <option value="Đồng Nai">Đồng Nai</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-col">
+            <div class="panel-box">
+              <div class="panel-head">
+                <h2>Chất lượng Stream &amp; Phần cứng</h2>
+              </div>
+              <div class="slider-row">
+                <label class="slider-lb" for="rngFps">FPS mục tiêu</label>
+                <input type="range" id="rngFps" min="15" max="18" step="1" value="16" />
+                <span class="slider-val mono" id="valFps">16 FPS</span>
+              </div>
+              <div class="slider-row">
+                <label class="slider-lb" for="rngQual">Nén JPEG</label>
+                <input type="range" id="rngQual" min="6" max="20" step="2" value="12" />
+                <span class="slider-val mono" id="valQual">12</span>
+              </div>
+              <div class="set-row row-border-top">
+                <span>Hướng hiển thị màn hình TFT</span>
+                <button type="button" class="btn btn-secondary" id="btnRotate">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+                  <span>Xoay 180°</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="panel-box panel-security">
+              <div class="panel-head">
+                <h2>
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                  <span>Bảo mật Web Server</span>
+                </h2>
+                <span class="badge-secure" id="secBadge">Đang bật</span>
+              </div>
+              <div class="set-list">
+                <label class="set-row" for="setWebPassOn">
+                  <span>Khóa mật khẩu truy cập Web</span>
+                  <input type="checkbox" id="setWebPassOn" class="switch" />
+                </label>
+                <div class="set-row">
+                  <span>Trạng thái mật khẩu</span>
+                  <span class="muted-text mono" id="curWebPassStatus">Được bảo vệ (PBKDF2)</span>
+                </div>
+                <div class="pass-form">
+                  <label class="sr-only" for="curWebPass">Mật khẩu hiện tại</label>
+                  <input type="password" id="curWebPass" placeholder="Mật khẩu hiện tại (để xác nhận thay đổi)" maxlength="24" autocomplete="current-password" />
+                </div>
+                <div class="pass-form">
+                  <label class="sr-only" for="newWebPass">Mật khẩu mới</label>
+                  <input type="password" id="newWebPass" placeholder="Mật khẩu mới (4–24 ký tự)" maxlength="24" autocomplete="new-password" />
+                  <button type="button" class="btn btn-primary" id="btnSavePass">Đổi mật khẩu</button>
+                </div>
+                <div class="set-row">
+                  <span class="helper-text">Mật khẩu hiện tại chỉ hiển thị trên màn hình ESP32 hoặc cửa sổ Server.</span>
+                  <button type="button" class="btn btn-danger" id="btnLogout">Đăng xuất</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- PC App Launcher & Quick Control Tab -->
+        <section id="tabPc" class="pc-grid" hidden>
+          <div class="panel-box">
+            <div class="panel-head">
+              <h2>Phím nhanh PC</h2>
+              <span class="muted-text">Kéo thả để sắp xếp · Đồng bộ ESP32</span>
+            </div>
+            <div class="pc-quick-grid" id="pcQuickGrid"></div>
+          </div>
+
+          <div class="panel-box">
+            <div class="panel-head">
+              <h2>Ứng dụng &amp; Trang web trên PC</h2>
+              <div class="pc-head-acts">
+                <button type="button" class="btn btn-secondary btn-sm" id="btnPcRefresh">Làm mới</button>
+              </div>
+            </div>
+            <div class="pc-apps-grid" id="pcAppsGrid"></div>
+          </div>
+
+          <div class="panel-box">
+            <div class="panel-head">
+              <h2>Thêm ứng dụng / trang web</h2>
+              <span class="muted-text">Tự động đồng bộ xuống ESP32</span>
+            </div>
+            <form class="pc-add-form" id="pcAddForm" autocomplete="off">
+              <div class="pc-add-row">
+                <label class="sr-only" for="pcAddName">Tên hiển thị</label>
+                <input type="text" id="pcAddName" placeholder="Tên hiển thị (VD: Word, Zalo, ChatGPT...)" maxlength="36" required />
+                <label class="sr-only" for="pcAddKind">Loại</label>
+                <select id="pcAddKind">
+                  <option value="app">Ứng dụng (.exe / .lnk)</option>
+                  <option value="url">Trang web (http:// / https://)</option>
+                </select>
+              </div>
+              <div class="pc-add-row">
+                <label class="sr-only" for="pcAddTarget">Đường dẫn hoặc URL</label>
+                <input type="text" id="pcAddTarget" placeholder="Dán link http://, https:// hoặc đường dẫn .exe / .lnk..." maxlength="500" required />
+                <button type="submit" class="btn btn-primary" id="btnPcAdd">Thêm</button>
+              </div>
+              <p class="helper-text">Hỗ trợ dán trực tiếp link http://, https:// (tự nhận diện trang web) hoặc đường dẫn .exe / .lnk.</p>
+            </form>
+          </div>
+        </section>
+
+        <!-- Real-time Telemetry Tab -->
+        <section id="tabStats" hidden>
+          <div class="panel-box">
+            <div class="panel-head">
+              <h2>Thông số Mạng, Băng thông &amp; FPS</h2>
+              <span class="muted-text mono" id="stScreen">Màn hình: --</span>
+            </div>
+            <div class="metrics-grid">
+              <div class="metric-card">
+                <span class="metric-lb">FPS trên TFT</span>
+                <strong class="metric-val mono accent-txt" id="mEspFps">0.0</strong>
+                <small class="muted-text">Server gửi: <span id="mTxFps">0.0</span> FPS</small>
+              </div>
+              <div class="metric-card">
+                <span class="metric-lb">Băng thông</span>
+                <strong class="metric-val mono" id="mKbps">0.0 KB/s</strong>
+                <small class="muted-text" id="mMbps">0.00 Mbps</small>
+              </div>
+              <div class="metric-card">
+                <span class="metric-lb">Đồng bộ A/V</span>
+                <strong class="metric-val mono" id="mSync">0 ms</strong>
+                <small class="muted-text">Đệm âm thanh: <span id="mAbuf">0%</span></small>
+              </div>
+              <div class="metric-card">
+                <span class="metric-lb">Wi-Fi &amp; PSRAM</span>
+                <strong class="metric-val mono" id="mRssi">-- dBm</strong>
+                <small class="muted-text">PSRAM trống: <span id="mPsram">-- KB</span></small>
+              </div>
+            </div>
+            <div class="chart-wrap">
+              <canvas id="telemetryChart" height="160" aria-label="Biểu đồ băng thông và FPS theo thời gian thực"></canvas>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Sticky Bottom Now-Playing Dock -->
+  <footer id="now" class="now-dock" aria-label="Trình điều khiển đang phát">
+    <div class="now-in">
+      <div class="now-left">
+        <img id="npThumb" class="np-thumb" src="" alt="" hidden />
+        <div class="now-meta">
+          <div class="now-title-row">
+            <span id="nt" class="now-title">Chưa phát gì</span>
+            <span class="mode-pill" id="modeBadge" hidden>VIDEO</span>
+          </div>
+          <div class="now-sub" id="nc">Chọn video hoặc dán link ở trên để phát lên ESP32</div>
+        </div>
+      </div>
+
+      <div class="now-center">
+        <div class="ctl-row">
+          <button type="button" class="btn btn-ghost btn-sm" id="btnSeekBack" aria-label="Tua lùi">-10s</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btnPause">Tạm dừng</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnSeekFwd" aria-label="Tua tới">+10s</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnStop">Dừng</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnFavNow" aria-label="Lưu yêu thích">Lưu</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnOsd" title="Hiện thanh thông tin trên màn hình TFT">OSD</button>
+          <select id="dockMode" class="dock-sel" aria-label="Chế độ phát">
+            <option value="video">Video</option>
+            <option value="music">Nhạc</option>
+          </select>
+        </div>
+        <div class="prog-row">
+          <span class="mono time-txt" id="tp">0:00</span>
+          <input type="range" id="prog" min="0" max="1" value="0" step="1" aria-label="Tiến độ phát" />
+          <span class="mono time-txt" id="td">0:00</span>
+        </div>
+      </div>
+
+      <div class="now-right">
+        <div class="mini-sl">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+          <input type="range" id="vol" min="0" max="100" step="1" value="75" aria-label="Âm lượng" />
+          <span class="mono val-sm" id="vl">75%</span>
+        </div>
+        <div class="mini-sl">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/></svg>
+          <input type="range" id="br" min="15" max="255" step="5" value="220" aria-label="Độ sáng màn hình" />
+          <span class="mono val-sm" id="bl">86%</span>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
