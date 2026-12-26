@@ -1,0 +1,90 @@
+1|你好|nǐhǎo|Xin chào|HSK 1
+2|谢谢|xièxie|Cảm ơn|HSK 1
+3|再见|zàijiàn|Tạm biệt|HSK 1
+4|学习|xuéxí|Học tập|HSK 1
+5|工作|gōngzuò|Làm việc, công việc|HSK 1
+6|朋友|péngyou|Bạn bè|HSK 1
+7|老师|lǎoshī|Giáo viên, thầy cô|HSK 1
+8|学生|xuésheng|Học sinh, sinh viên|HSK 1
+9|中国|Zhōngguó|Trung Quốc|HSK 1
+10|高兴|gāoxìng|Vui vẻ, phấn khởi|HSK 1
+11|准备|zhǔnbèi|Chuẩn bị|HSK 2
+12|开始|kāishǐ|Bắt đầu|HSK 2
+13|帮助|bāngzhù|Giúp đỡ|HSK 2
+14|希望|xīwàng|Hy vọng, mong muốn|HSK 2
+15|问题|wèntí|Vấn đề, câu hỏi|HSK 2
+16|时间|shíjiān|Thời gian|HSK 2
+17|天气|tiānqì|Thời tiết|HSK 2
+18|身体|shēntǐ|Cơ thể, sức khỏe|HSK 2
+19|旅游|lǚyóu|Du lịch|HSK 2
+20|运动|yùndòng|Vận động, thể thao|HSK 2
+21|阿姨|āyí|Cô, dì|HSK 3
+22|爱好|àihào|Sở thích|HSK 3
+23|安静|ānjìng|Yên tĩnh|HSK 3
+24|办法|bànfǎ|Biện pháp, cách làm|HSK 3
+25|办公室|bàngōngshì|Văn phòng|HSK 3
+26|变化|biànhuà|Thay đổi, biến hóa|HSK 3
+27|聪明|cōngming|Thông minh|HSK 3
+28|打算|dǎsuàn|Dự định, tính toán|HSK 3
+29|锻炼|duànliàn|Rèn luyện, tập thể dục|HSK 3
+30|坚持|jiānchí|Kiên trì|HSK 3
+31|安排|ānpái|Sắp xếp, bố trí|HSK 4
+32|保护|bǎohù|Bảo vệ|HSK 4
+33|保证|bǎozhèng|Bảo đảm, cam kết|HSK 4
+34|表达|biǎodá|Biểu đạt, diễn đạt|HSK 4
+35|丰富|fēngfù|Phong phú, đa dạng|HSK 4
+36|负责|fùzé|Chịu trách nhiệm, phụ trách|HSK 4
+37|感觉|gǎnjué|Cảm giác, cảm thấy|HSK 4
+38|鼓励|gǔlì|Khích lệ, động viên|HSK 4
+39|交流|jiāoliú|Giao lưu, trao đổi|HSK 4
+40|耐心|nàixīn|Kiên nhẫn|HSK 4
+41|把握|bǎwò|Nắm bắt, chắc chắn|HSK 5
+42|避免|bìmiǎn|Tránh, né tránh|HSK 5
+43|参与|cānyù|Tham gia, dự vào|HSK 5
+44|承担|chéngdān|Đảm nhận, gánh vác|HSK 5
+45|克服|kèfú|Khắc phục, vượt qua|HSK 5
+46|逻辑|luóji|Lô-gic, hợp lý|HSK 5
+47|明确|míngquè|Rõ ràng, minh bạch|HSK 5
+48|启发|qǐfā|Gợi mở, truyền cảm hứng|HSK 5
+49|实现|shíxiàn|Thực hiện, đạt được|HSK 5
+50|效率|xiàolǜ|Hiệu suất, hiệu quả|HSK 5
+51|保障|bǎozhàng|Bảo đảm, bảo hộ|HSK 6
+52|辩论|biànlùn|Tranh luận, biện luận|HSK 6
+53|洞察|dòngchá|Nhìn thấu, thấu hiểu|HSK 6
+54|贯彻|guànchè|Quán triệt, thực thi|HSK 6
+55|衡量|héngliáng|Cân nhắc, đo lường|HSK 6
+56|凝聚|níngjù|Ngưng tụ, gắn kết|HSK 6
+57|倾向|qīngxiàng|Khuynh hướng, thiên về|HSK 6
+58|突破|tūpò|Đột phá, vượt qua|HSK 6
+59|协调|xiétiáo|Điều phối, hài hòa|HSK 6
+60|综合|zōnghé|Tổng hợp|HSK 6
+61|变革|biàngé|Cải cách, biến đổi sâu|HSK 7
+62|呈现|chéngxiàn|Hiển lộ, thể hiện ra|HSK 7
+63|奠定|diàndìng|Đặt nền móng, xác lập|HSK 7
+64|赋予|fùyǔ|Trao cho, giao phó|HSK 7
+65|聚焦|jùjiāo|Tập trung, hội tụ|HSK 7
+66|脉络|màiluò|Mạch lạc, trình tự|HSK 7
+67|诠释|quánshì|Diễn giải, chú giải|HSK 7
+68|探索|tànsuǒ|Khám phá, tìm tòi|HSK 7
+69|凸显|tūxiǎn|Làm nổi bật, bộc lộ rõ|HSK 7
+70|演变|yǎnbiàn|Diễn biến, biến chuyển|HSK 7
+71|秉持|bǐngchí|Giữ vững, tuân giữ|HSK 8
+72|阐述|chǎnshù|Trình bày, luận giải|HSK 8
+73|范式|fànshì|Mô thức, khuôn mẫu|HSK 8
+74|格局|géjú|Cục diện, tầm vóc|HSK 8
+75|涵养|hányǎng|Tu dưỡng, điềm đạm|HSK 8
+76|践行|jiànxíng|Thực hành, làm theo|HSK 8
+77|剖析|pōuxī|Phân tích sâu sắc|HSK 8
+78|潜移默化|qiányímòhuà|Thấm dần một cách tự nhiên|HSK 8
+79|统筹|tǒngchóu|Hoạch định tổng thể|HSK 8
+80|甄别|zhēnbié|Sàng lọc, phân biệt|HSK 8
+81|博大精深|bódàjīngshēn|Rộng lớn và sâu sắc|HSK 9
+82|相辅相成|xiāngfǔxiāngchéng|Bổ trợ lẫn nhau cùng phát triển|HSK 9
+83|循序渐进|xúnxùjiànjìn|Tuần tự từng bước tiến lên|HSK 9
+84|精益求精|jīngyìqiújīng|Không ngừng hoàn thiện tinh xảo|HSK 9
+85|融会贯通|rónghuìguàntōng|Lĩnh hội và vận dụng thông suốt|HSK 9
+86|与时俱进|yǔshíjùjìn|Phát triển theo kịp thời đại|HSK 9
+87|统筹兼顾|tǒngchóujiāngù|Cân đối tổng thể mọi mặt|HSK 9
+88|实事求是|shíshìqiúshì|Thực tế, khách quan chân thật|HSK 9
+89|集思广益|jísīguǎngyì|Tập hợp trí tuệ số đông|HSK 9
+90|厚积薄发|hòujībófā|Tích lũy dày dặn rồi bứt phá|HSK 9
