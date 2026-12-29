@@ -20,25 +20,45 @@ static constexpr uint16_t G_CYAN    = 0x4EBD; // #4CD6EC
 static constexpr uint16_t G_PURPLE  = 0xA2DF; // #A45CFF
 static constexpr uint16_t G_ORANGE  = 0xFCA4; // #FF9520
 
-static const char* GAME_PREF_KEYS[4] = {"sn_best", "tt_best", "fl_best", "g2_best"};
+static const char* GAME_PREF_KEYS[(int)GameId::COUNT] = {
+    "sn_best", "tt_best", "fl_best", "g2_best",
+    "bk_best", "dn_best", "sp_best", "pg_best",
+    "sk_best", "cr_best", "mm_best", "ms_best"
+};
 
 const char* MiniGames::getGameTitle(GameId id) {
     switch (id) {
-        case GameId::SNAKE:  return "Rắn săn mồi";
-        case GameId::TETRIS: return "Xếp gạch";
-        case GameId::FLAPPY: return "Chim bay";
-        case GameId::G2048:  return "2048";
-        default:             return "Trò chơi";
+        case GameId::SNAKE:    return "Rắn săn mồi";
+        case GameId::TETRIS:   return "Xếp gạch";
+        case GameId::FLAPPY:   return "Chim bay";
+        case GameId::G2048:    return "2048";
+        case GameId::BREAKOUT: return "Phá gạch";
+        case GameId::DINO:     return "Khủng long chạy";
+        case GameId::SHOOTER:  return "Bắn phi thuyền";
+        case GameId::PONG:     return "Bóng bàn AI";
+        case GameId::SOKOBAN:  return "Đẩy thùng";
+        case GameId::CARO:     return "Cờ Caro AI";
+        case GameId::MEMORY:   return "Lật thẻ nhớ";
+        case GameId::MINES:    return "Dò mìn";
+        default:               return "Trò chơi";
     }
 }
 
 const char* MiniGames::getGameSubtitle(GameId id) {
     switch (id) {
-        case GameId::SNAKE:  return "Ăn táo ghi điểm · 60 FPS";
-        case GameId::TETRIS: return "Xếp khối cổ điển · Có bóng rơi";
-        case GameId::FLAPPY: return "Bấm Lên / OK để bay qua ống";
-        case GameId::G2048:  return "Ghép số đạt mốc 2048";
-        default:             return "";
+        case GameId::SNAKE:    return "Ăn táo ghi điểm · 60 FPS";
+        case GameId::TETRIS:   return "Xếp khối cổ điển · Có bóng rơi";
+        case GameId::FLAPPY:   return "Bấm Lên / OK để bay qua ống";
+        case GameId::G2048:    return "Ghép số đạt mốc 2048";
+        case GameId::BREAKOUT: return "Trái/Phải đỡ bóng · Phá hết gạch";
+        case GameId::DINO:     return "Lên nhảy · Xuống cúi né chướng ngại";
+        case GameId::SHOOTER:  return "Trái/Phải né đạn · Tự bắn nâng cấp";
+        case GameId::PONG:     return "Lên/Xuống đấu vợt với AI";
+        case GameId::SOKOBAN:  return "Đẩy thùng vào đích · OK: Đi lại";
+        case GameId::CARO:     return "Xếp 5 quân thắng AI · Bàn 9x9";
+        case GameId::MEMORY:   return "Lật mở 8 cặp hình giống nhau";
+        case GameId::MINES:    return "OK mở · 2xOK hoặc Lên gắn cờ mìn";
+        default:               return "";
     }
 }
 
@@ -54,7 +74,7 @@ void MiniGames::begin(lgfx::LGFXBase* canvas, const lgfx::IFont* fontSm, const l
 void MiniGames::loadBestScores() {
     Preferences prefs;
     prefs.begin("ytgames", true);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < (int)GameId::COUNT; ++i) {
         _best[i] = prefs.getUInt(GAME_PREF_KEYS[i], 0);
     }
     prefs.end();
@@ -62,7 +82,7 @@ void MiniGames::loadBestScores() {
 
 void MiniGames::saveBestScore(GameId id, uint32_t score) {
     int idx = (int)id;
-    if (idx < 0 || idx >= 4) return;
+    if (idx < 0 || idx >= (int)GameId::COUNT) return;
     if (score > _best[idx]) {
         _best[idx] = score;
         Preferences prefs;
@@ -74,17 +94,83 @@ void MiniGames::saveBestScore(GameId id, uint32_t score) {
 
 uint32_t MiniGames::getBestScore(GameId id) const {
     int idx = (int)id;
-    return (idx >= 0 && idx < 4) ? _best[idx] : 0;
+    return (idx >= 0 && idx < (int)GameId::COUNT) ? _best[idx] : 0;
+}
+
+uint16_t MiniGames::blend565(uint16_t a, uint16_t b, uint8_t t) {
+    uint16_t inv = 255 - t;
+    uint16_t r = ((((a >> 11) & 31) * inv + ((b >> 11) & 31) * t + 127) / 255);
+    uint16_t g = ((((a >> 5) & 63)  * inv + ((b >> 5) & 63)  * t + 127) / 255);
+    uint16_t bl = (((a & 31)        * inv + (b & 31)         * t + 127) / 255);
+    return (uint16_t)((r << 11) | (g << 5) | bl);
+}
+
+void MiniGames::drawBevelRect(lgfx::LGFXBase* g, int x, int y, int w, int h, uint16_t base, uint8_t r) {
+    if (w <= 0 || h <= 0) return;
+    if (r > 0 && w >= 6 && h >= 6) g->fillRoundRect(x, y, w, h, r, base);
+    else                            g->fillRect(x, y, w, h, base);
+    if (w >= 5 && h >= 5) {
+        uint16_t hi = blend565(base, 0xFFFF, 105);
+        uint16_t sh = blend565(base, 0x0000, 120);
+        int pad = (r >= 2) ? 1 : 0;
+        g->drawFastHLine(x + pad, y, w - pad * 2, hi);
+        g->drawFastVLine(x, y + pad, h - pad * 2, hi);
+        g->drawFastHLine(x + pad, y + h - 1, w - pad * 2, sh);
+        g->drawFastVLine(x + w - 1, y + pad, h - pad * 2, sh);
+        if (w >= 8 && h >= 8) {
+            g->fillRect(x + 2, y + 2, 2, 1, blend565(base, 0xFFFF, 175));
+        }
+    }
+}
+
+void MiniGames::stepFx(FxDot* arr, int count, float dt, float grav) {
+    for (int i = 0; i < count; ++i) {
+        if (arr[i].life > 0) {
+            arr[i].x += arr[i].vx * dt;
+            arr[i].vy += grav * dt;
+            arr[i].y += arr[i].vy * dt;
+            arr[i].life--;
+        }
+    }
+}
+
+bool MiniGames::hasActiveFx(const FxDot* arr, int count) {
+    for (int i = 0; i < count; ++i) {
+        if (arr[i].life > 0) return true;
+    }
+    return false;
 }
 
 bool MiniGames::needsHighFps() const {
     if (!_running || _paused || _gameOver) return false;
-    if (_game == GameId::FLAPPY) return true;
-    if (_game == GameId::SNAKE) return true;
-    if (_game == GameId::TETRIS) return true;
+    if (_game == GameId::FLAPPY || _game == GameId::SNAKE || _game == GameId::TETRIS ||
+        _game == GameId::BREAKOUT || _game == GameId::DINO || _game == GameId::SHOOTER ||
+        _game == GameId::PONG) {
+        return true;
+    }
+    uint32_t now = millis();
     if (_game == GameId::G2048) {
-        uint32_t now = millis();
         return _g2Sliding || (now - _g2PopT0) < 160 || (now - _g2GainT0) < 700;
+    }
+    if (_game == GameId::SOKOBAN) {
+        return _ex.sk.anim ||
+               ((Buttons::heldMask() & (BTN_HOLD_UP | BTN_HOLD_DOWN | BTN_HOLD_LEFT | BTN_HOLD_RIGHT)) != 0);
+    }
+    if (_game == GameId::CARO) {
+        return _ex.cr.aiPending || (_ex.cr.lastPlaceMs != 0 && (now - _ex.cr.lastPlaceMs) < 160) ||
+               _ex.cr.winState != 0 || fabsf(_ex.cr.visR - _ex.cr.curR) > 0.02f || fabsf(_ex.cr.visC - _ex.cr.curC) > 0.02f;
+    }
+    if (_game == GameId::MEMORY) {
+        if (_ex.mm.waitingFlip || hasActiveFx(_ex.mm.fx, 12)) return true;
+        if (fabsf(_ex.mm.visR - (float)(_ex.mm.cur / 4)) > 0.02f || fabsf(_ex.mm.visC - (float)(_ex.mm.cur % 4)) > 0.02f) return true;
+        for (int i = 0; i < 16; ++i) {
+            if (_ex.mm.flipT0[i] != 0 && (now - _ex.mm.flipT0[i]) < 170) return true;
+        }
+        return false;
+    }
+    if (_game == GameId::MINES) {
+        bool curGlide = !_ex.ms.inModeBar && (fabsf(_ex.ms.visR - _ex.ms.curR) > 0.02f || fabsf(_ex.ms.visC - _ex.ms.curC) > 0.02f);
+        return _ex.ms.okPending || (_ex.ms.revT0 != 0 && (now - _ex.ms.revT0) < 220) || curGlide;
     }
     return false;
 }
@@ -100,10 +186,18 @@ void MiniGames::start(GameId id) {
     randomSeed(esp_random());
 
     switch (id) {
-        case GameId::SNAKE:  snakeReset();  snakeDraw();  break;
-        case GameId::TETRIS: tetrisReset(); tetrisDraw(); break;
-        case GameId::FLAPPY: flappyReset(); flappyDraw(); break;
-        case GameId::G2048:  g2048Reset();  g2048Draw();  break;
+        case GameId::SNAKE:    snakeReset();    snakeDraw();    break;
+        case GameId::TETRIS:   tetrisReset();   tetrisDraw();   break;
+        case GameId::FLAPPY:   flappyReset();   flappyDraw();   break;
+        case GameId::G2048:    g2048Reset();    g2048Draw();    break;
+        case GameId::BREAKOUT: breakoutReset(); breakoutDraw(); break;
+        case GameId::DINO:     dinoReset();     dinoDraw();     break;
+        case GameId::SHOOTER:  shooterReset();  shooterDraw();  break;
+        case GameId::PONG:     pongReset();     pongDraw();     break;
+        case GameId::SOKOBAN:  sokobanReset();  sokobanDraw();  break;
+        case GameId::CARO:     caroReset();     caroDraw();     break;
+        case GameId::MEMORY:   memoryReset();   memoryDraw();   break;
+        case GameId::MINES:    minesReset();    minesDraw();    break;
         default: break;
     }
     if (_present) _present();
@@ -117,45 +211,60 @@ void MiniGames::stop() {
 }
 
 void MiniGames::drawTopHud(const char* title, uint32_t score, uint32_t best) {
-    _g->fillRect(0, 0, TFT_WIDTH, 26, G_PANEL);
+    uint16_t topBand = blend565(G_PANEL, G_WHITE, 12);
+    _g->fillRect(0, 0, TFT_WIDTH, 13, topBand);
+    _g->fillRect(0, 13, TFT_WIDTH, 13, G_PANEL);
     _g->drawFastHLine(0, 26, TFT_WIDTH, G_LINE);
+    _g->drawFastHLine(0, 26, 72, G_CYAN);
 
+    _g->fillCircle(9, 13, 3, G_CYAN);
     _g->setFont(_fontSm);
     _g->setTextDatum(ML_DATUM);
     _g->setTextColor(G_WHITE, G_PANEL);
-    _g->drawString(title, 10, 13);
+    _g->drawString(title, 16, 13);
 
-    char sbuf[32];
-    snprintf(sbuf, sizeof(sbuf), "Điểm: %lu", (unsigned long)score);
-    _g->setTextDatum(MC_DATUM);
-    _g->setTextColor(G_GOLD, G_PANEL);
-    _g->drawString(sbuf, 178, 13);
-
-    snprintf(sbuf, sizeof(sbuf), "Cao: %lu", (unsigned long)best);
+    char sbuf[28];
+    snprintf(sbuf, sizeof(sbuf), "%lu", (unsigned long)score);
+    _g->fillRoundRect(138, 4, 86, 18, 5, G_SEL);
+    _g->setTextDatum(ML_DATUM);
+    _g->setTextColor(G_DIM, G_SEL);
+    _g->drawString("Điểm", 143, 13);
     _g->setTextDatum(MR_DATUM);
-    _g->setTextColor(G_SUB, G_PANEL);
-    _g->drawString(sbuf, TFT_WIDTH - 10, 13);
+    _g->setTextColor(G_GOLD, G_SEL);
+    _g->drawString(sbuf, 220, 13);
+
+    snprintf(sbuf, sizeof(sbuf), "%lu", (unsigned long)best);
+    _g->fillRoundRect(228, 4, 86, 18, 5, G_BG);
+    _g->drawRoundRect(228, 4, 86, 18, 5, G_LINE);
+    _g->setTextDatum(ML_DATUM);
+    _g->setTextColor(G_DIM, G_BG);
+    _g->drawString("Cao", 233, 13);
+    _g->setTextDatum(MR_DATUM);
+    _g->setTextColor(G_SUB, G_BG);
+    _g->drawString(sbuf, 310, 13);
 }
 
 void MiniGames::drawOverlayBox(const char* heading, const char* line1, const char* line2) {
-    int w = 224, h = 104;
+    int w = 232, h = 108;
     int x = (TFT_WIDTH - w) / 2;
     int y = (TFT_HEIGHT - h) / 2 + 6;
-    _g->fillSmoothRoundRect(x, y, w, h, 12, G_BG);
+    _g->fillRoundRect(x + 4, y + 5, w, h, 12, 0x0000);
+    _g->drawRoundRect(x - 1, y - 1, w + 2, h + 2, 13, blend565(G_ACC, G_BG, 130));
+    _g->fillRoundRect(x, y, w, h, 12, G_BG);
     _g->drawRoundRect(x, y, w, h, 12, G_ACC);
-    _g->drawRoundRect(x + 1, y + 1, w - 2, h - 2, 11, G_ACC);
+    _g->fillRect(x + 28, y + 1, w - 56, 2, G_GOLD);
 
     _g->setFont(_fontLg);
     _g->setTextDatum(MC_DATUM);
     _g->setTextColor(G_WHITE, G_BG);
-    _g->drawString(heading, TFT_WIDTH / 2, y + 26);
+    _g->drawString(heading, TFT_WIDTH / 2, y + 28);
 
     _g->setFont(_fontSm);
     _g->setTextColor(G_GOLD, G_BG);
-    _g->drawString(line1, TFT_WIDTH / 2, y + 56);
+    _g->drawString(line1, TFT_WIDTH / 2, y + 58);
 
     _g->setTextColor(G_SUB, G_BG);
-    _g->drawString(line2, TFT_WIDTH / 2, y + 82);
+    _g->drawString(line2, TFT_WIDTH / 2, y + 84);
 }
 
 bool MiniGames::handleButton(BtnEvent ev, bool isRepeat) {
@@ -166,10 +275,18 @@ bool MiniGames::handleButton(BtnEvent ev, bool isRepeat) {
     }
 
     switch (_game) {
-        case GameId::SNAKE:  snakeInput(ev, isRepeat);  break;
-        case GameId::TETRIS: tetrisInput(ev, isRepeat); break;
-        case GameId::FLAPPY: flappyInput(ev, isRepeat); break;
-        case GameId::G2048:  g2048Input(ev, isRepeat);  break;
+        case GameId::SNAKE:    snakeInput(ev, isRepeat);    break;
+        case GameId::TETRIS:   tetrisInput(ev, isRepeat);   break;
+        case GameId::FLAPPY:   flappyInput(ev, isRepeat);   break;
+        case GameId::G2048:    g2048Input(ev, isRepeat);    break;
+        case GameId::BREAKOUT: breakoutInput(ev, isRepeat); break;
+        case GameId::DINO:     dinoInput(ev, isRepeat);     break;
+        case GameId::SHOOTER:  shooterInput(ev, isRepeat);  break;
+        case GameId::PONG:     pongInput(ev, isRepeat);     break;
+        case GameId::SOKOBAN:  sokobanInput(ev, isRepeat);  break;
+        case GameId::CARO:     caroInput(ev, isRepeat);     break;
+        case GameId::MEMORY:   memoryInput(ev, isRepeat);   break;
+        case GameId::MINES:    minesInput(ev, isRepeat);    break;
         default: break;
     }
     return true;
@@ -179,10 +296,18 @@ void MiniGames::tick() {
     if (!_running) return;
     uint32_t now = millis();
     switch (_game) {
-        case GameId::SNAKE:  snakeTick(now);  break;
-        case GameId::TETRIS: tetrisTick(now); break;
-        case GameId::FLAPPY: flappyTick(now); break;
-        case GameId::G2048:  g2048Tick(now);  break;
+        case GameId::SNAKE:    snakeTick(now);    break;
+        case GameId::TETRIS:   tetrisTick(now);   break;
+        case GameId::FLAPPY:   flappyTick(now);   break;
+        case GameId::G2048:    g2048Tick(now);    break;
+        case GameId::BREAKOUT: breakoutTick(now); break;
+        case GameId::DINO:     dinoTick(now);     break;
+        case GameId::SHOOTER:  shooterTick(now);  break;
+        case GameId::PONG:     pongTick(now);     break;
+        case GameId::SOKOBAN:  sokobanTick(now);  break;
+        case GameId::CARO:     caroTick(now);     break;
+        case GameId::MEMORY:   memoryTick(now);   break;
+        case GameId::MINES:    minesTick(now);    break;
         default: break;
     }
 }
@@ -216,6 +341,8 @@ void MiniGames::snakeReset() {
     _snStepMs = 160;
     _snLastStepMs = millis();
     _snLastDrawMs = _snLastStepMs;
+    memset(_snFx, 0, sizeof(_snFx));
+    _snPopVal = 0;
     snakeSpawnFood();
 }
 
@@ -285,7 +412,8 @@ void MiniGames::snakeTick(uint32_t now) {
     }
 
     if (now - _snLastStepMs >= _snStepMs) {
-        _snLastStepMs = now;
+        _snLastStepMs += _snStepMs;
+        if (now - _snLastStepMs > _snStepMs * 2) _snLastStepMs = now;
 
         // Snapshot previous positions for smooth 60 FPS gliding interpolation
         for (int i = 0; i < _snLen; ++i) {
@@ -339,6 +467,20 @@ void MiniGames::snakeTick(uint32_t now) {
         if (ateFood) {
             _score += 1;
             if (_score > _best[(int)GameId::SNAKE]) _best[(int)GameId::SNAKE] = _score;
+            float px = 8.0f + nx * 16.0f + 8.0f;
+            float py = 34.0f + ny * 16.0f + 8.0f;
+            for (int f = 0, spawned = 0; f < 10 && spawned < 8; ++f) {
+                if (_snFx[f].life == 0) {
+                    float a = (float)random(0, 628) * 0.01f;
+                    float spd = 35.0f + (float)random(0, 65);
+                    _snFx[f] = {px, py, cosf(a) * spd, sinf(a) * spd, (spawned & 1) ? G_GOLD : SN_APPLE_RED, 16};
+                    spawned++;
+                }
+            }
+            _snPopVal = 1;
+            _snPopX = (int16_t)px;
+            _snPopY = (int16_t)py;
+            _snPopMs = now;
             snakeSpawnFood();
             if (_score % 5 == 0 && !_snBonusActive) snakeSpawnBonus();
             if (_snStepMs > 82) _snStepMs = (uint32_t)max(82, 160 - (int)_score * 2);
@@ -346,13 +488,26 @@ void MiniGames::snakeTick(uint32_t now) {
         if (ateBonus) {
             _score += 5;
             if (_score > _best[(int)GameId::SNAKE]) _best[(int)GameId::SNAKE] = _score;
+            float px = 8.0f + nx * 16.0f + 8.0f;
+            float py = 34.0f + ny * 16.0f + 8.0f;
+            for (int f = 0; f < 10; ++f) {
+                float a = (float)f * 0.628f;
+                float spd = 50.0f + (float)random(0, 70);
+                _snFx[f] = {px, py, cosf(a) * spd, sinf(a) * spd, (f & 1) ? G_WHITE : G_GOLD, 20};
+            }
+            _snPopVal = 5;
+            _snPopX = (int16_t)px;
+            _snPopY = (int16_t)py;
+            _snPopMs = now;
             _snBonusActive = false;
         }
     }
 
-    // Smooth 60 FPS render (~16ms) with continuous segment interpolation
-    if (now - _snLastDrawMs >= 16) {
+    // Smooth 60 FPS render (~16ms) with continuous segment interpolation & sparkles
+    if (now - _snLastDrawMs >= 14) {
+        float fdt = min(0.04f, (float)(now - _snLastDrawMs) / 1000.0f);
         _snLastDrawMs = now;
+        stepFx(_snFx, 10, fdt, 45.0f);
         float frac = (float)(now - _snLastStepMs) / (float)_snStepMs;
         if (frac < 0.0f) frac = 0.0f;
         if (frac > 1.0f) frac = 1.0f;
@@ -363,6 +518,7 @@ void MiniGames::snakeTick(uint32_t now) {
 
 void MiniGames::snakeDraw(float interp) {
     const int ox = 8, oy = 34, cell = 16;
+    uint32_t now = millis();
     _g->fillScreen(SN_BORDER);
     drawTopHud("Rắn săn mồi", _score, _best[(int)GameId::SNAKE]);
 
@@ -375,35 +531,37 @@ void MiniGames::snakeDraw(float interp) {
         }
     }
 
-    // Pulsing Red Apple with leaf & shine
+    // Pulsing Red Apple with soft ground shadow, leaf & glossy shine
     int fx = ox + _snFoodX * cell + cell / 2;
     int fy = oy + _snFoodY * cell + cell / 2;
-    int pulse = ((millis() / 220) & 1) ? 1 : 0;
+    int pulse = ((now / 220) & 1) ? 1 : 0;
+    _g->fillCircle(fx + 1, fy + 3, 6, 0x2342);
     _g->fillCircle(fx, fy + 1, 6 + pulse, SN_APPLE_RED);
     _g->fillCircle(fx - 2, fy - 1, 2, G_WHITE);
     _g->drawFastVLine(fx, fy - 7, 3, 0x6200);
     _g->fillCircle(fx + 2, fy - 6, 2, SN_BORDER);
 
-    // Golden Bonus Apple (+5 pts) with countdown bar
+    // Golden Bonus Apple (+5 pts) with pulsing aura & countdown bar
     if (_snBonusActive) {
         int bx = ox + _snBonusX * cell + cell / 2;
         int by = oy + _snBonusY * cell + cell / 2;
+        _g->drawCircle(bx, by, 9 + pulse, blend565(G_GOLD, SN_GRASS_A, 140));
         _g->fillCircle(bx, by, 7, G_GOLD);
         _g->drawCircle(bx, by, 7, G_WHITE);
         _g->fillCircle(bx - 2, by - 2, 2, G_WHITE);
-        uint32_t rem = (_snBonusExpireMs > millis()) ? (_snBonusExpireMs - millis()) : 0;
+        uint32_t rem = (_snBonusExpireMs > now) ? (_snBonusExpireMs - now) : 0;
         int bw = (int)((rem * 16UL) / 7000UL);
         _g->fillRect(bx - 8, by + 8, bw, 2, G_GOLD);
     }
 
-    // Smoothly interpolated Orange Snake (tail to head, connected segments!)
+    // Smoothly interpolated Orange Snake (tail to head, connected segments + specular shine!)
     for (int i = _snLen - 1; i >= 0; --i) {
         float gx = (float)_snPrevX[i] + ((float)_snX[i] - (float)_snPrevX[i]) * interp;
         float gy = (float)_snPrevY[i] + ((float)_snY[i] - (float)_snPrevY[i]) * interp;
         int cx = ox + (int)roundf(gx * cell) + cell / 2;
         int cy = oy + (int)roundf(gy * cell) + cell / 2;
 
-        int rad = (i == 0) ? 7 : (i == _snLen - 1) ? 5 : 6;
+        int rad = (i == 0) ? 7 : (i >= _snLen - 2 ? 5 : 6);
         uint16_t col = (i == 0) ? SN_HEAD_COL : ((i & 1) ? SN_BODY_A : SN_BODY_B);
 
         // Connect smoothly to next segment toward head so body looks continuous
@@ -417,8 +575,19 @@ void MiniGames::snakeDraw(float interp) {
 
         _g->fillCircle(cx, cy, rad + 1, SN_OUTLINE);
         _g->fillCircle(cx, cy, rad, col);
+        _g->fillRect(cx - 2, cy - rad + 2, 2, 2, blend565(col, G_WHITE, 140));
 
         if (i == 0) {
+            // Animated forked red tongue when near food or flickering every ~1.2s
+            int distFood = abs(_snX[0] - _snFoodX) + abs(_snY[0] - _snFoodY);
+            bool showTongue = (distFood <= 3 && ((now / 90) & 1)) || ((now % 1400) < 180);
+            if (showTongue) {
+                int tx0 = cx + _snDx * 7, ty0 = cy + _snDy * 7;
+                int tx1 = cx + _snDx * 12, ty1 = cy + _snDy * 12;
+                _g->drawLine(tx0, ty0, tx1, ty1, G_ACC);
+                _g->drawPixel(tx1 + _snDx + (_snDy != 0 ? -1 : 0), ty1 + _snDy + (_snDx != 0 ? -1 : 0), G_ACC);
+                _g->drawPixel(tx1 + _snDx + (_snDy != 0 ? 1 : 0), ty1 + _snDy + (_snDx != 0 ? 1 : 0), G_ACC);
+            }
             // Cute eyes oriented along movement direction
             int ex1 = cx + _snDx * 3 + (_snDy != 0 ? -3 : 0);
             int ey1 = cy + _snDy * 3 + (_snDx != 0 ? -3 : 0);
@@ -429,6 +598,22 @@ void MiniGames::snakeDraw(float interp) {
             _g->drawPixel(ex1 + _snDx, ey1 + _snDy, G_BG);
             _g->drawPixel(ex2 + _snDx, ey2 + _snDy, G_BG);
         }
+    }
+
+    // Sparkle particles & floating +1/+5 popup
+    for (int i = 0; i < 10; ++i) {
+        if (_snFx[i].life > 0) {
+            _g->fillCircle((int)_snFx[i].x, (int)_snFx[i].y, (_snFx[i].life > 8) ? 2 : 1, _snFx[i].col);
+        }
+    }
+    if (_snPopVal > 0 && (now - _snPopMs) < 550) {
+        int rise = (int)((now - _snPopMs) * 18 / 550);
+        char pbuf[8];
+        snprintf(pbuf, sizeof(pbuf), "+%u", (unsigned)_snPopVal);
+        _g->setFont(_fontSm);
+        _g->setTextDatum(MC_DATUM);
+        _g->setTextColor(_snPopVal > 1 ? G_GOLD : G_WHITE);
+        _g->drawString(pbuf, _snPopX, _snPopY - 8 - rise);
     }
 
     if (_paused) {
@@ -463,11 +648,20 @@ static inline bool ttBit(int8_t type, int8_t rot, int r, int c) {
 
 void MiniGames::tetrisReset() {
     memset(_ttBoard, 0, sizeof(_ttBoard));
+    memset(_ttFx, 0, sizeof(_ttFx));
     _score = 0;
     _ttLines = 0;
     _ttLevel = 1;
     _paused = false;
     _gameOver = false;
+    _ttClearing = false;
+    _ttClearRows = 0;
+    _ttDropTrailX = -1;
+    _ttHoldDir = 0;
+    _ttHoldT0 = 0;
+    _ttLastDasMs = 0;
+    _ttLastSoftMs = 0;
+    _ttDirty = true;
     _ttNext = (int8_t)random(0, 7);
     tetrisSpawn();
     _ttLastDropMs = millis();
@@ -510,10 +704,42 @@ void MiniGames::tetrisLock() {
         }
     }
     tetrisClearLines();
-    tetrisSpawn();
 }
 
 void MiniGames::tetrisClearLines() {
+    _ttClearRows = 0;
+    int cleared = 0;
+    for (int r = 0; r < TT_H; ++r) {
+        bool full = true;
+        for (int c = 0; c < TT_W; ++c) {
+            if (_ttBoard[r][c] == 0) { full = false; break; }
+        }
+        if (full) {
+            _ttClearRows |= (1UL << r);
+            cleared++;
+        }
+    }
+    if (cleared > 0) {
+        _ttClearing = true;
+        _ttClearT0 = millis();
+        int spawned = 0;
+        for (int r = 0; r < TT_H && spawned < 14; ++r) {
+            if (!(_ttClearRows & (1UL << r))) continue;
+            int perRow = max(2, 14 / cleared);
+            for (int k = 0; k < perRow && spawned < 14; ++k) {
+                float px = 110.0f + (float)random(4, 96);
+                float py = 33.0f + r * 10.0f + 5.0f;
+                float vx = (float)random(-75, 76);
+                float vy = (float)random(-95, -15);
+                _ttFx[spawned++] = {px, py, vx, vy, (k & 1) ? G_GOLD : G_CYAN, 18};
+            }
+        }
+    } else {
+        tetrisSpawn();
+    }
+}
+
+void MiniGames::tetrisFinishClear() {
     int cleared = 0;
     for (int r = TT_H - 1; r >= 0; --r) {
         bool full = true;
@@ -536,6 +762,10 @@ void MiniGames::tetrisClearLines() {
         _ttLevel = (uint8_t)min(12, 1 + (_ttLines / 8));
         if (_score > _best[(int)GameId::TETRIS]) _best[(int)GameId::TETRIS] = _score;
     }
+    _ttClearing = false;
+    _ttClearRows = 0;
+    _ttLastDropMs = millis();
+    tetrisSpawn();
 }
 
 void MiniGames::tetrisInput(BtnEvent ev, bool isRepeat) {
@@ -543,7 +773,9 @@ void MiniGames::tetrisInput(BtnEvent ev, bool isRepeat) {
         if (ev == BtnEvent::OK && !isRepeat) { tetrisReset(); tetrisDraw(); if (_present) _present(); }
         return;
     }
-    if (ev == BtnEvent::OK && !isRepeat) {
+    if (_ttClearing || isRepeat) return;
+    uint32_t now = millis();
+    if (ev == BtnEvent::OK) {
         // Rotate on OK (with wall kick)
         int8_t nr = (_ttRot + 1) & 3;
         static const int8_t KICKS[5] = {0, -1, 1, -2, 2};
@@ -551,58 +783,116 @@ void MiniGames::tetrisInput(BtnEvent ev, bool isRepeat) {
             if (tetrisFits(_ttType, nr, _ttX + KICKS[i], _ttY)) {
                 _ttRot = nr;
                 _ttX += KICKS[i];
+                _ttDirty = true;
                 break;
             }
         }
-    } else if (ev == BtnEvent::UP && !isRepeat) {
-        // Hard drop on UP!
+    } else if (ev == BtnEvent::UP) {
+        // Hard drop on UP with visual impact trail!
+        int8_t startY = _ttY;
         while (tetrisFits(_ttType, _ttRot, _ttX, _ttY + 1)) {
             _ttY++;
             _score += 2;
         }
+        if (_ttY > startY) {
+            _ttDropTrailX = _ttX;
+            _ttDropTrailY0 = startY;
+            _ttDropTrailY1 = _ttY;
+            _ttDropTrailMs = now;
+        }
         if (_score > _best[(int)GameId::TETRIS]) _best[(int)GameId::TETRIS] = _score;
         tetrisLock();
-        _ttLastDropMs = millis();
+        _ttLastDropMs = now;
+        _ttDirty = true;
     } else if (ev == BtnEvent::LEFT) {
-        if (tetrisFits(_ttType, _ttRot, _ttX - 1, _ttY)) _ttX--;
+        if (tetrisFits(_ttType, _ttRot, _ttX - 1, _ttY)) { _ttX--; _ttDirty = true; }
+        _ttHoldDir = -1; _ttHoldT0 = now; _ttLastDasMs = now;
     } else if (ev == BtnEvent::RIGHT) {
-        if (tetrisFits(_ttType, _ttRot, _ttX + 1, _ttY)) _ttX++;
+        if (tetrisFits(_ttType, _ttRot, _ttX + 1, _ttY)) { _ttX++; _ttDirty = true; }
+        _ttHoldDir = 1; _ttHoldT0 = now; _ttLastDasMs = now;
     } else if (ev == BtnEvent::DOWN) {
         if (tetrisFits(_ttType, _ttRot, _ttX, _ttY + 1)) {
             _ttY++;
             _score += 1;
-            _ttLastDropMs = millis();
+            _ttLastDropMs = now;
         } else {
             tetrisLock();
         }
+        _ttLastSoftMs = now;
+        _ttDirty = true;
     }
-    tetrisDraw();
-    if (_present) _present();
 }
 
 void MiniGames::tetrisTick(uint32_t now) {
     if (_paused || _gameOver) return;
-    uint32_t dropMs = (uint32_t)max(95, 560 - ((int)_ttLevel - 1) * 45);
-    if (now - _ttLastDropMs < dropMs) return;
-    _ttLastDropMs = now;
-
-    if (tetrisFits(_ttType, _ttRot, _ttX, _ttY + 1)) {
-        _ttY++;
-    } else {
-        tetrisLock();
+    bool animActive = _ttClearing || hasActiveFx(_ttFx, 14) || (_ttDropTrailX >= 0 && (now - _ttDropTrailMs) < 130);
+    if (_ttClearing && (now - _ttClearT0 >= 145UL)) {
+        tetrisFinishClear();
+        animActive = true;
+        _ttDirty = true;
     }
-    tetrisDraw();
-    if (_present) _present();
+
+    bool dropped = false;
+    if (!_ttClearing) {
+        // Real-time DAS (135ms) + fast ARR (45ms) horizontal glide via Buttons::heldMask()
+        uint8_t held = Buttons::heldMask();
+        int8_t hdir = ((held & BTN_HOLD_RIGHT) ? 1 : 0) - ((held & BTN_HOLD_LEFT) ? 1 : 0);
+        if (hdir == 0) {
+            _ttHoldDir = 0;
+        } else if (hdir != _ttHoldDir) {
+            _ttHoldDir = hdir;
+            _ttHoldT0 = now;
+            _ttLastDasMs = now;
+        } else if ((now - _ttHoldT0 >= 135UL) && (now - _ttLastDasMs >= 45UL)) {
+            _ttLastDasMs = now;
+            if (tetrisFits(_ttType, _ttRot, _ttX + hdir, _ttY)) {
+                _ttX += hdir;
+                _ttDirty = true;
+            }
+        }
+
+        // Real-time smooth continuous soft drop (45ms) while DOWN held
+        if ((held & BTN_HOLD_DOWN) && (now - _ttLastSoftMs >= 45UL)) {
+            _ttLastSoftMs = now;
+            if (tetrisFits(_ttType, _ttRot, _ttX, _ttY + 1)) {
+                _ttY++;
+                _score += 1;
+                _ttLastDropMs = now;
+            } else {
+                tetrisLock();
+            }
+            _ttDirty = true;
+        }
+
+        uint32_t dropMs = (uint32_t)max(95, 560 - ((int)_ttLevel - 1) * 45);
+        if (now - _ttLastDropMs >= dropMs) {
+            _ttLastDropMs = now;
+            if (tetrisFits(_ttType, _ttRot, _ttX, _ttY + 1)) _ttY++;
+            else tetrisLock();
+            dropped = true;
+        }
+    }
+
+    if ((animActive && (now - _lastTickMs >= 14)) || dropped || _ttDirty) {
+        float dt = min(0.04f, (float)(now - _lastTickMs) / 1000.0f);
+        _lastTickMs = now;
+        _ttDirty = false;
+        stepFx(_ttFx, 14, dt, 180.0f);
+        if (_ttDropTrailX >= 0 && (now - _ttDropTrailMs) >= 130) _ttDropTrailX = -1;
+        tetrisDraw();
+        if (_present) _present();
+    }
 }
 
 void MiniGames::tetrisDraw() {
     const int cell = 10;
     const int bx = 110, by = 33;
+    uint32_t now = millis();
     _g->fillScreen(G_BG);
     drawTopHud("Xếp gạch", _score, _best[(int)GameId::TETRIS]);
 
     // Left stats card
-    _g->fillSmoothRoundRect(8, 34, 92, 128, 8, G_PANEL);
+    _g->fillRoundRect(8, 34, 92, 128, 8, G_PANEL);
     _g->drawRoundRect(8, 34, 92, 128, 8, G_LINE);
     _g->setFont(_fontSm);
     _g->setTextDatum(MC_DATUM);
@@ -615,43 +905,74 @@ void MiniGames::tetrisDraw() {
     _g->setTextColor(G_WHITE, G_PANEL);
     _g->drawString(String(_ttLines), 54, 122);
 
-    // Board frame
+    // Board frame & subtle grid dots
     _g->fillRect(bx, by, TT_W * cell, TT_H * cell, 0x0842);
     _g->drawRect(bx - 1, by - 1, TT_W * cell + 2, TT_H * cell + 2, G_LINE);
+    for (int r = 1; r < TT_H; ++r) {
+        for (int c = 1; c < TT_W; ++c) {
+            _g->drawPixel(bx + c * cell, by + r * cell, 0x18E4);
+        }
+    }
 
-    // Locked blocks
+    // Hard drop vertical impact streak
+    if (_ttDropTrailX >= 0 && (now - _ttDropTrailMs) < 120) {
+        uint8_t fade = (uint8_t)(220 - ((now - _ttDropTrailMs) * 200) / 120);
+        uint16_t tcol = blend565(0x0842, G_CYAN, fade);
+        int ty = max(0, (int)_ttDropTrailY0);
+        int th = max(1, (int)(_ttDropTrailY1 - ty));
+        _g->fillRect(bx + (_ttDropTrailX + 1) * cell + 2, by + ty * cell, cell * 2 - 4, th * cell, tcol);
+    }
+
+    // Locked blocks (3D glossy bevel, or bright animated flash on clearing rows)
     for (int r = 0; r < TT_H; ++r) {
+        bool rowFlash = _ttClearing && (_ttClearRows & (1UL << r));
+        uint16_t flashCol = G_WHITE;
+        if (rowFlash) {
+            uint32_t el = now - _ttClearT0;
+            flashCol = (el < 50) ? G_WHITE : ((el < 100) ? G_GOLD : G_CYAN);
+        }
         for (int c = 0; c < TT_W; ++c) {
             uint8_t v = _ttBoard[r][c];
             if (v) {
-                _g->fillRoundRect(bx + c * cell + 1, by + r * cell + 1, cell - 2, cell - 2, 2, TT_COLORS[v]);
+                uint16_t bc = rowFlash ? flashCol : TT_COLORS[v];
+                drawBevelRect(_g, bx + c * cell + 1, by + r * cell + 1, cell - 2, cell - 2, bc, 2);
             }
         }
     }
 
-    // Ghost landing preview
-    int8_t gy = _ttY;
-    while (tetrisFits(_ttType, _ttRot, _ttX, gy + 1)) gy++;
-    for (int r = 0; r < 4; ++r) {
-        for (int c = 0; c < 4; ++c) {
-            if (!ttBit(_ttType, _ttRot, r, c)) continue;
-            int y = gy + r;
-            if (y >= 0) _g->drawRect(bx + (_ttX + c) * cell + 1, by + y * cell + 1, cell - 2, cell - 2, G_DIM);
+    if (!_ttClearing) {
+        // Ghost landing preview
+        int8_t gy = _ttY;
+        while (tetrisFits(_ttType, _ttRot, _ttX, gy + 1)) gy++;
+        uint16_t pcol = TT_COLORS[_ttType + 1];
+        uint16_t ghostCol = blend565(0x0842, pcol, 95);
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                if (!ttBit(_ttType, _ttRot, r, c)) continue;
+                int y = gy + r;
+                if (y >= 0) _g->drawRect(bx + (_ttX + c) * cell + 1, by + y * cell + 1, cell - 2, cell - 2, ghostCol);
+            }
+        }
+
+        // Active falling piece (3D glossy bevel)
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                if (!ttBit(_ttType, _ttRot, r, c)) continue;
+                int y = _ttY + r;
+                if (y >= 0) drawBevelRect(_g, bx + (_ttX + c) * cell + 1, by + y * cell + 1, cell - 2, cell - 2, pcol, 2);
+            }
         }
     }
 
-    // Active falling piece
-    uint16_t pcol = TT_COLORS[_ttType + 1];
-    for (int r = 0; r < 4; ++r) {
-        for (int c = 0; c < 4; ++c) {
-            if (!ttBit(_ttType, _ttRot, r, c)) continue;
-            int y = _ttY + r;
-            if (y >= 0) _g->fillRoundRect(bx + (_ttX + c) * cell + 1, by + y * cell + 1, cell - 2, cell - 2, 2, pcol);
+    // Line-clear sparkle particles
+    for (int i = 0; i < 14; ++i) {
+        if (_ttFx[i].life > 0) {
+            _g->fillCircle((int)_ttFx[i].x, (int)_ttFx[i].y, (_ttFx[i].life > 9) ? 2 : 1, _ttFx[i].col);
         }
     }
 
     // Right Next-Piece card
-    _g->fillSmoothRoundRect(220, 34, 92, 96, 8, G_PANEL);
+    _g->fillRoundRect(220, 34, 92, 96, 8, G_PANEL);
     _g->drawRoundRect(220, 34, 92, 96, 8, G_LINE);
     _g->setFont(_fontSm);
     _g->setTextDatum(MC_DATUM);
@@ -662,18 +983,18 @@ void MiniGames::tetrisDraw() {
     for (int r = 0; r < 4; ++r) {
         for (int c = 0; c < 4; ++c) {
             if (ttBit(_ttNext, 0, r, c)) {
-                _g->fillRoundRect(244 + c * 11, 66 + r * 11, 9, 9, 2, ncol);
+                drawBevelRect(_g, 244 + c * 11, 66 + r * 11, 9, 9, ncol, 2);
             }
         }
     }
 
     // Controls hint card
-    _g->fillSmoothRoundRect(220, 140, 92, 92, 8, G_PANEL);
+    _g->fillRoundRect(220, 140, 92, 92, 8, G_PANEL);
     _g->drawRoundRect(220, 140, 92, 92, 8, G_LINE);
     _g->setTextColor(G_DIM, G_PANEL);
     _g->drawString("OK: Xoay", 266, 160);
     _g->drawString("Lên: Thả", 266, 184);
-    _g->drawString("Xuống: Nhanh", 266, 208);
+    _g->drawString("Xuống: Rơi", 266, 208);
 
     if (_gameOver) {
         char s1[32];
@@ -693,8 +1014,11 @@ void MiniGames::flappyReset() {
     _flBirdY = 122.0f;
     _flBirdVy = 0.0f;
     _flGroundX = 0.0f;
+    _flCityX = 0.0f;
     _flWingTick = 0;
+    memset(_flFx, 0, sizeof(_flFx));
     for (int i = 0; i < 3; ++i) {
+        _flCloudX[i] = 35.0f + i * 112.0f;
         _flPipes[i].x = 240.0f + i * 118.0f;
         _flPipes[i].gapH = 72.0f;
         _flPipes[i].gapY = (float)random(68, 152);
@@ -715,20 +1039,34 @@ void MiniGames::flappyInput(BtnEvent ev, bool isRepeat) {
         _flStarted = true;
         _flBirdVy = -175.0f;
         _flWingTick = 8;
+        // Spawn tiny feather puffs on flap
+        for (int i = 0, s = 0; i < 10 && s < 4; ++i) {
+            if (_flFx[i].life == 0) {
+                _flFx[i] = {70.0f, _flBirdY + 3.0f, -25.0f - (float)random(0, 35), (float)random(-20, 45), (s & 1) ? G_WHITE : G_GOLD, 14};
+                s++;
+            }
+        }
     }
 }
 
 void MiniGames::flappyTick(uint32_t now) {
-    if (now - _flLastMs < 16) return;
+    if (now - _flLastMs < 14) return;
     float dt = (float)(now - _flLastMs) / 1000.0f;
-    if (dt > 0.045f) dt = 0.045f;
+    if (dt > 0.04f) dt = 0.04f;
     _flLastMs = now;
 
     if (_gameOver) return;
 
+    stepFx(_flFx, 10, dt, 140.0f);
+    for (int i = 0; i < 3; ++i) {
+        _flCloudX[i] -= 18.0f * dt;
+        if (_flCloudX[i] < -48.0f) _flCloudX[i] = TFT_WIDTH + 20.0f;
+    }
+
     if (!_flStarted) {
         _flBirdY = 122.0f + sinf((float)now * 0.006f) * 6.0f;
         _flGroundX = fmodf(_flGroundX + 55.0f * dt, 24.0f);
+        _flCityX = fmodf(_flCityX + 20.0f * dt, 160.0f);
         flappyDraw();
         if (_present) _present();
         return;
@@ -741,6 +1079,7 @@ void MiniGames::flappyTick(uint32_t now) {
 
     float speed = 92.0f + min(55.0f, (float)_score * 1.8f);
     _flGroundX = fmodf(_flGroundX + speed * dt, 24.0f);
+    _flCityX = fmodf(_flCityX + speed * 0.34f * dt, 160.0f);
 
     const float birdX = 76.0f;
     const float birdR = 8.0f;
@@ -767,6 +1106,12 @@ void MiniGames::flappyTick(uint32_t now) {
             _flPipes[i].scored = true;
             _score++;
             if (_score > _best[(int)GameId::FLAPPY]) _best[(int)GameId::FLAPPY] = _score;
+            for (int f = 0, s = 0; f < 10 && s < 4; ++f) {
+                if (_flFx[f].life == 0) {
+                    _flFx[f] = {birdX + 8.0f, _flBirdY - 12.0f, (float)random(-40, 41), -45.0f - (float)random(0, 35), G_GOLD, 18};
+                    s++;
+                }
+            }
         }
         // Forgiving pipe collision check
         if (birdX + birdR - 2.0f > _flPipes[i].x && birdX - birdR + 2.0f < _flPipes[i].x + 32.0f) {
@@ -784,15 +1129,48 @@ void MiniGames::flappyTick(uint32_t now) {
 }
 
 void MiniGames::flappyDraw() {
-    _g->fillScreen(G_BG);
+    // 6-band Twilight Sky Gradient
+    static const uint16_t SKY_BANDS[6] = {0x0886, 0x10E9, 0x194B, 0x218D, 0x31AC, 0x41CD};
+    const int groundY = 222;
+    for (int b = 0; b < 6; ++b) {
+        _g->fillRect(0, 27 + b * 33, TFT_WIDTH, 34, SKY_BANDS[b]);
+    }
     drawTopHud("Chim bay", _score, _best[(int)GameId::FLAPPY]);
 
-    // Subtle stars in night sky
-    static const uint16_t STARS[8][2] = {{30,52},{95,44},{165,60},{240,48},{290,72},{55,95},{205,88},{275,112}};
-    for (int i = 0; i < 8; ++i) _g->drawPixel(STARS[i][0], STARS[i][1], G_LINE);
+    // Subtle stars near upper twilight sky
+    static const uint16_t STARS[8][2] = {{30,42},{95,38},{165,52},{240,40},{290,62},{55,75},{205,68},{275,85}};
+    uint32_t twk = millis() / 420;
+    for (int i = 0; i < 8; ++i) {
+        _g->drawPixel(STARS[i][0], STARS[i][1], ((twk + i) & 3) ? G_SUB : G_WHITE);
+    }
 
-    // Pipes
-    const int groundY = 222;
+    // Parallax drifting clouds
+    for (int i = 0; i < 3; ++i) {
+        int cx = (int)_flCloudX[i];
+        int cy = 62 + (i & 1) * 26;
+        uint16_t clCol = 0x320F;
+        _g->fillRoundRect(cx, cy, 34, 10, 5, clCol);
+        _g->fillCircle(cx + 10, cy, 6, clCol);
+        _g->fillCircle(cx + 21, cy - 2, 7, clCol);
+    }
+
+    // Parallax distant city skyline silhouette
+    static const uint8_t BLD_H[5] = {34, 52, 26, 44, 38};
+    int cxOff = -(int)_flCityX;
+    for (int x = cxOff, idx = 0; x < TFT_WIDTH; x += 32, idx++) {
+        int h = BLD_H[idx % 5];
+        int by = groundY - h;
+        _g->fillRect(x, by, 28, h, 0x18E6);
+        _g->drawFastHLine(x, by, 28, 0x2969);
+        for (int wy = by + 6; wy < groundY - 8; wy += 10) {
+            if (((idx + wy) & 1) == 0) _g->fillRect(x + 6, wy, 3, 4, 0xAD28);
+            if (((idx * 3 + wy) & 3) == 0) _g->fillRect(x + 17, wy, 3, 4, 0xFD45);
+        }
+    }
+
+    // 3D Shaded Glossy Pipes
+    uint16_t pipeDark = blend565(G_GREEN2, 0x0000, 90);
+    uint16_t pipeShine = blend565(G_GREEN, G_WHITE, 120);
     for (int i = 0; i < 3; ++i) {
         int px = (int)roundf(_flPipes[i].x);
         if (px > TFT_WIDTH || px + 34 < 0) continue;
@@ -800,40 +1178,56 @@ void MiniGames::flappyDraw() {
         int botY = (int)roundf(_flPipes[i].gapY + _flPipes[i].gapH * 0.5f);
         if (topH > 0) {
             _g->fillRect(px, 27, 32, topH, G_GREEN2);
-            _g->fillRect(px + 3, 27, 5, topH, G_GREEN);
-            _g->fillRoundRect(px - 2, 27 + topH - 10, 36, 10, 3, G_GREEN);
+            _g->fillRect(px + 2, 27, 7, topH, G_GREEN);
+            _g->fillRect(px + 5, 27, 2, topH, pipeShine);
+            _g->fillRect(px + 25, 27, 7, topH, pipeDark);
+            drawBevelRect(_g, px - 2, 27 + topH - 11, 36, 11, G_GREEN, 3);
         }
         if (botY < groundY) {
             int bh = groundY - botY;
             _g->fillRect(px, botY, 32, bh, G_GREEN2);
-            _g->fillRect(px + 3, botY, 5, bh, G_GREEN);
-            _g->fillRoundRect(px - 2, botY, 36, 10, 3, G_GREEN);
+            _g->fillRect(px + 2, botY, 7, bh, G_GREEN);
+            _g->fillRect(px + 5, botY, 2, bh, pipeShine);
+            _g->fillRect(px + 25, botY, 7, bh, pipeDark);
+            drawBevelRect(_g, px - 2, botY, 36, 11, G_GREEN, 3);
         }
     }
 
-    // Scrolling Ground
-    _g->fillRect(0, groundY, TFT_WIDTH, TFT_HEIGHT - groundY, G_PANEL);
-    _g->drawFastHLine(0, groundY, TFT_WIDTH, G_GREEN);
+    // 3D Scrolling Ground
+    _g->fillRect(0, groundY, TFT_WIDTH, 4, G_GREEN);
+    _g->drawFastHLine(0, groundY, TFT_WIDTH, pipeShine);
+    _g->fillRect(0, groundY + 4, TFT_WIDTH, TFT_HEIGHT - (groundY + 4), G_PANEL);
     int gx = -(int)_flGroundX;
     for (int x = gx; x < TFT_WIDTH; x += 24) {
-        _g->drawLine(x, groundY + 2, x + 10, TFT_HEIGHT - 1, G_LINE);
+        _g->drawLine(x, groundY + 5, x + 10, TFT_HEIGHT - 1, G_LINE);
     }
 
-    // Bird
+    // Feather & score sparkle particles
+    for (int i = 0; i < 10; ++i) {
+        if (_flFx[i].life > 0) {
+            _g->fillCircle((int)_flFx[i].x, (int)_flFx[i].y, 2, _flFx[i].col);
+        }
+    }
+
+    // Expressive Bird with velocity pitch & shaded wing
     int bx = 76;
     int by = (int)roundf(_flBirdY);
+    int pitch = constrain((int)(_flBirdVy / 65.0f), -3, 4);
+    _g->fillCircle(bx, by, 10, blend565(G_ORANGE, 0x0000, 90));
     _g->fillCircle(bx, by, 9, G_GOLD);
-    _g->fillCircle(bx + 4, by - 3, 3, G_WHITE);
-    _g->drawPixel(bx + 5, by - 3, G_BG);
-    _g->fillTriangle(bx + 8, by - 2, bx + 8, by + 3, bx + 14, by + 1, G_ACC);
-    // Wing flap
-    int wy = (_flWingTick > 3) ? (by - 3) : (by + 2);
-    _g->fillSmoothRoundRect(bx - 8, wy, 9, 5, 2, G_ORANGE);
+    _g->fillCircle(bx - 1, by - 3, 5, blend565(G_GOLD, G_WHITE, 85));
+    _g->fillCircle(bx + 4, by - 3 + pitch / 2, 3, G_WHITE);
+    _g->drawPixel(bx + 5, by - 3 + pitch / 2, G_BG);
+    _g->fillTriangle(bx + 8, by - 2 + pitch, bx + 8, by + 3 + pitch, bx + 15, by + 1 + pitch, G_ACC);
+    int wy = (_flWingTick > 3) ? (by - 4) : (by + 1);
+    drawBevelRect(_g, bx - 9, wy, 10, 5, G_ORANGE, 2);
 
     if (!_flStarted && !_gameOver) {
+        _g->fillRoundRect(68, 170, 184, 24, 12, G_PANEL);
+        _g->drawRoundRect(68, 170, 184, 24, 12, G_CYAN);
         _g->setFont(_fontSm);
         _g->setTextDatum(MC_DATUM);
-        _g->setTextColor(G_WHITE, G_BG);
+        _g->setTextColor(G_WHITE, G_PANEL);
         _g->drawString("Bấm Lên hoặc OK để bay", TFT_WIDTH / 2, 182);
     } else if (_gameOver) {
         char s1[32];
@@ -998,6 +1392,7 @@ void MiniGames::g2048Input(BtnEvent ev, bool isRepeat) {
             _gameOver = true;
             saveBestScore(GameId::G2048, _score);
         }
+        _lastTickMs = millis();
         g2048Draw();
         if (_present) _present();
     }
@@ -1048,7 +1443,14 @@ static uint16_t g2048TileColor(uint16_t v) {
 static void drawG2Tile(lgfx::LGFXBase* g, const lgfx::IFont* fSm, const lgfx::IFont* fLg,
                        int x, int y, int sz, uint16_t v) {
     uint16_t col = g2048TileColor(v);
-    g->fillSmoothRoundRect(x, y, sz, sz, 6, col);
+    if (v >= 128 && ((millis() / 250) & 1)) {
+        g->drawRoundRect(x - 1, y - 1, sz + 2, sz + 2, 7, G_GOLD);
+    }
+    g->fillRoundRect(x, y, sz, sz, 6, col);
+    if (sz >= 22) {
+        g->fillRect(x + 3, y + sz - 2, sz - 6, 2, MiniGames::blend565(col, 0x0000, 105));
+        g->drawFastHLine(x + 3, y, sz - 6, MiniGames::blend565(col, 0xFFFF, 95));
+    }
     if (v >= 2048) g->drawRoundRect(x, y, sz, sz, 6, G_WHITE);
     if (v > 0 && sz >= 28) {
         char nb[8];
@@ -1056,7 +1458,7 @@ static void drawG2Tile(lgfx::LGFXBase* g, const lgfx::IFont* fSm, const lgfx::IF
         g->setFont((v >= 100) ? fSm : fLg);
         g->setTextDatum(MC_DATUM);
         g->setTextColor((v <= 4) ? G2_DARK_TXT : G_WHITE, col);
-        g->drawString(nb, x + sz / 2, y + sz / 2);
+        g->drawString(nb, x + sz / 2, y + sz / 2 - 1);
     }
 }
 
@@ -1066,12 +1468,12 @@ void MiniGames::g2048Draw() {
     drawTopHud("2048", _score, _best[(int)GameId::G2048]);
 
     const int bx = 12, by = 34, tile = 44, gap = 5;
-    _g->fillSmoothRoundRect(bx - 5, by - 5, 4 * tile + 3 * gap + 10, 4 * tile + 3 * gap + 10, 9, G2_BOARD_BG);
+    _g->fillRoundRect(bx - 5, by - 5, 4 * tile + 3 * gap + 10, 4 * tile + 3 * gap + 10, 9, G2_BOARD_BG);
 
     // Always draw empty cell slots underneath
     for (int r = 0; r < 4; ++r) {
         for (int c = 0; c < 4; ++c) {
-            _g->fillSmoothRoundRect(bx + c * (tile + gap), by + r * (tile + gap), tile, tile, 6, G2_EMPTY_BG);
+            _g->fillRoundRect(bx + c * (tile + gap), by + r * (tile + gap), tile, tile, 6, G2_EMPTY_BG);
         }
     }
 
@@ -1111,7 +1513,7 @@ void MiniGames::g2048Draw() {
     }
 
     // Right info panel
-    _g->fillSmoothRoundRect(218, 34, 94, 196, 10, G_PANEL);
+    _g->fillRoundRect(218, 34, 94, 196, 10, G_PANEL);
     _g->drawRoundRect(218, 34, 94, 196, 10, G_LINE);
     _g->setFont(_fontLg);
     _g->setTextDatum(MC_DATUM);
@@ -1125,10 +1527,11 @@ void MiniGames::g2048Draw() {
     _g->drawString(String(_score), 265, 102);
 
     if (_g2LastGain > 0 && (now - _g2GainT0) < 650) {
+        int rise = (int)((now - _g2GainT0) * 12 / 650);
         char gbuf[12];
         snprintf(gbuf, sizeof(gbuf), "+%u", _g2LastGain);
         _g->setTextColor(G_GREEN, G_PANEL);
-        _g->drawString(gbuf, 265, 120);
+        _g->drawString(gbuf, 265, 126 - rise);
     }
 
     _g->setTextColor(G_DIM, G_PANEL);
@@ -1142,7 +1545,7 @@ void MiniGames::g2048Draw() {
         _g->drawString("Đạt 2048!", 265, 190);
     }
     if (_g2CanUndo) {
-        _g->fillSmoothRoundRect(226, 200, 78, 22, 11, G_SEL);
+        drawBevelRect(_g, 226, 200, 78, 22, G_SEL, 8);
         _g->setTextColor(G_WHITE, G_SEL);
         _g->drawString("OK: Lùi", 265, 211);
     } else {

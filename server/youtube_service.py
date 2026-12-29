@@ -186,9 +186,10 @@ def _search_sync(query: str, limit: int = 8) -> List[Dict[str, Any]]:
     return results
 
 
-def _resolve_meta_sync(url_or_query: str) -> Dict[str, Any]:
+def _resolve_meta_sync(url_or_query: str, cookies_browser: str = "none", cookies_file: str = "") -> Dict[str, Any]:
     target = url_or_query.strip()
     cache_key = target.lower()
+    is_tiktok = "tiktok.com" in cache_key
     with _CACHE_LOCK:
         _prune_cache(_RESOLVE_CACHE, _RESOLVE_TTL_SEC)
         hit = _RESOLVE_CACHE.get(cache_key)
@@ -204,15 +205,20 @@ def _resolve_meta_sync(url_or_query: str) -> Dict[str, Any]:
         else:
             target = f"ytsearch1:{target}"
 
-    ydl_opts = {
+    ydl_opts: Dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
         "skip_download": True,
-        "socket_timeout": 8,
+        "socket_timeout": 10 if is_tiktok else 8,
         "source_address": "0.0.0.0",
-        "format": "best[height<=480][ext=mp4]/best[height<=480]/best",
+        "format": "best[width<=576][ext=mp4]/best[ext=mp4]/best" if is_tiktok else "best[height<=480][ext=mp4]/best[height<=480]/best",
     }
+    if is_tiktok:
+        if cookies_file and Path(cookies_file).is_file():
+            ydl_opts["cookiefile"] = cookies_file
+        elif cookies_browser == "firefox":
+            ydl_opts["cookiesfrombrowser"] = ("firefox",)
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(target, download=False)
         if info and "entries" in info and info["entries"]:
@@ -225,6 +231,9 @@ def _resolve_meta_sync(url_or_query: str) -> Dict[str, Any]:
         webpage = info.get("webpage_url") or (
             f"https://www.youtube.com/watch?v={vid_id}" if vid_id else url_or_query
         )
+        chan = info.get("channel") or info.get("uploader") or info.get("uploader_id") or ("@tiktok" if is_tiktok else "YouTube")
+        if is_tiktok and chan and not str(chan).startswith("@"):
+            chan = f"@{chan}"
         info_json_path = ""
         try:
             sanitized = ydl.sanitize_info(info)
@@ -237,16 +246,17 @@ def _resolve_meta_sync(url_or_query: str) -> Dict[str, Any]:
 
         resolved = {
             "id": vid_id,
-            "title": info.get("title") or "YouTube Video",
-            "channel": info.get("channel") or info.get("uploader") or "YouTube",
+            "title": info.get("title") or ("TikTok Video" if is_tiktok else "YouTube Video"),
+            "channel": chan,
             "duration": dur,
             "duration_str": format_duration(dur),
             "url": webpage,
             "stream_url": info.get("url") or "",
             "http_headers": info.get("http_headers") or {},
             "info_json_path": info_json_path,
-            "thumbnail": info.get("thumbnail") or (f"https://i.ytimg.com/vi/{vid_id}/hqdefault.jpg" if vid_id else ""),
+            "thumbnail": info.get("thumbnail") or (f"https://i.ytimg.com/vi/{vid_id}/hqdefault.jpg" if (vid_id and not is_tiktok) else ""),
             "is_live": bool(info.get("is_live")),
+            "is_tiktok": is_tiktok,
         }
 
     with _CACHE_LOCK:
@@ -260,8 +270,8 @@ async def search_youtube(query: str, limit: int = 8) -> List[Dict[str, Any]]:
     return await asyncio.to_thread(_search_sync, query, limit)
 
 
-async def resolve_video(url_or_query: str) -> Dict[str, Any]:
-    return await asyncio.to_thread(_resolve_meta_sync, url_or_query)
+async def resolve_video(url_or_query: str, cookies_browser: str = "none", cookies_file: str = "") -> Dict[str, Any]:
+    return await asyncio.to_thread(_resolve_meta_sync, url_or_query, cookies_browser, cookies_file)
 
 
 def _suggest_sync(query: str, limit: int = 6) -> List[str]:
@@ -480,12 +490,13 @@ def build_audio_filter(norm: bool = True) -> str:
     return "highpass=f=95,aresample=async=1:first_pts=0,volume=0.82,alimiter=limit=0.85:attack=3:release=40"
 
 
-def build_video_filter(scale_mode: str) -> str:
+def build_video_filter(scale_mode: str, portrait: bool = False) -> str:
+    w, h = (240, 320) if portrait else (320, 240)
     if scale_mode == "stretch":
-        return "scale=320:240:flags=lanczos,unsharp=3:3:0.30:3:3:0.0"
+        return f"scale={w}:{h}:flags=lanczos,setsar=1,unsharp=3:3:0.30:3:3:0.0"
     if scale_mode == "crop":
-        return "scale=320:240:force_original_aspect_ratio=increase:flags=lanczos,crop=320:240,unsharp=3:3:0.30:3:3:0.0"
-    return "scale=320:240:force_original_aspect_ratio=decrease:flags=lanczos,unsharp=3:3:0.30:3:3:0.0"
+        return f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1,unsharp=3:3:0.30:3:3:0.0"
+    return f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1,unsharp=3:3:0.30:3:3:0.0"
 
 
 _HTTP_RECONNECT_ARGS: Tuple[str, ...] = (
@@ -623,6 +634,49 @@ async def spawn_audio_only_pipeline(
     return yt_proc, ff_proc
 
 
+async def spawn_local_avi_pipeline(
+    local_path: str,
+    scale_mode: str,
+    target_fps: int,
+    jpeg_quality: int,
+    start_sec: float = 0.0,
+    norm: bool = True,
+    portrait: bool = True,
+) -> Tuple[Optional[asyncio.subprocess.Process], asyncio.subprocess.Process]:
+    ffmpeg_bin = shutil.which("ffmpeg") or "ffmpeg"
+    af = build_audio_filter(norm)
+    vf = build_video_filter(scale_mode, portrait=portrait)
+    seek_args = ["-ss", f"{start_sec:.2f}"] if start_sec > 0.5 else []
+    ff_cmd = [
+        ffmpeg_bin,
+        "-hide_banner", "-loglevel", "error",
+        "-probesize", "32768",
+        "-analyzeduration", "100000",
+        *seek_args,
+        "-i", local_path,
+        "-vf", vf,
+        "-sws_flags", "fast_bilinear",
+        "-pix_fmt", "yuvj420p",
+        "-r", str(target_fps),
+        "-fps_mode", "cfr",
+        "-vcodec", "mjpeg",
+        "-q:v", str(jpeg_quality),
+        "-ac", "1",
+        "-ar", "22050",
+        "-af", af,
+        "-acodec", "pcm_s16le",
+        "-f", "avi",
+        "pipe:1",
+    ]
+    ff_proc = await asyncio.create_subprocess_exec(
+        *ff_cmd,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    return None, ff_proc
+
+
 async def spawn_yt_avi_pipeline(
     youtube_url: str,
     scale_mode: str,
@@ -633,13 +687,17 @@ async def spawn_yt_avi_pipeline(
     http_headers: Optional[Dict[str, str]] = None,
     info_json_path: str = "",
     norm: bool = True,
+    portrait: bool = False,
+    cookies_browser: str = "none",
+    cookies_file: str = "",
 ) -> Tuple[Optional[asyncio.subprocess.Process], asyncio.subprocess.Process]:
     ytdlp_bin = shutil.which("yt-dlp") or "yt-dlp"
     ffmpeg_bin = shutil.which("ffmpeg") or "ffmpeg"
     af = build_audio_filter(norm)
+    vf = build_video_filter(scale_mode, portrait=portrait)
 
     use_direct = (
-        start_sec > 1.0
+        (start_sec > 1.0 or portrait)
         and bool(stream_url)
         and ".m3u8" not in stream_url
         and "/manifest/" not in stream_url
@@ -651,6 +709,7 @@ async def spawn_yt_avi_pipeline(
             hdr_blob = "".join(f"{k}: {v}\r\n" for k, v in http_headers.items())
             if hdr_blob:
                 hdr_args = ["-headers", hdr_blob]
+        seek_args = ["-ss", f"{start_sec:.2f}"] if start_sec > 0.5 else []
         ff_cmd = [
             ffmpeg_bin,
             "-hide_banner", "-loglevel", "error",
@@ -658,9 +717,9 @@ async def spawn_yt_avi_pipeline(
             *_HTTP_RECONNECT_ARGS,
             "-probesize", "65536",
             "-analyzeduration", "250000",
-            "-ss", f"{start_sec:.2f}",
+            *seek_args,
             "-i", stream_url,
-            "-vf", build_video_filter(scale_mode),
+            "-vf", vf,
             "-pix_fmt", "yuvj420p",
             "-r", str(target_fps),
             "-fps_mode", "cfr",
@@ -686,6 +745,17 @@ async def spawn_yt_avi_pipeline(
         if (info_json_path and Path(info_json_path).is_file())
         else [youtube_url]
     )
+    cookie_args: List[str] = []
+    if not (info_json_path and Path(info_json_path).is_file()):
+        if cookies_file and Path(cookies_file).is_file():
+            cookie_args = ["--cookies", cookies_file]
+        elif cookies_browser == "firefox":
+            cookie_args = ["--cookies-from-browser", "firefox"]
+    yt_fmt = (
+        "best[width<=576][ext=mp4]/best[ext=mp4]/best"
+        if portrait
+        else "best[height<=480][ext=mp4]/best[height<=480]/best"
+    )
     yt_cmd = [
         ytdlp_bin,
         "--no-playlist",
@@ -693,8 +763,9 @@ async def spawn_yt_avi_pipeline(
         "--quiet",
         "--no-warnings",
         *_YTDLP_RETRY_ARGS,
+        *cookie_args,
         "--http-chunk-size", "2M",
-        "-f", "best[height<=480][ext=mp4]/best[height<=480]/best",
+        "-f", yt_fmt,
         "-o", "-",
         *yt_source_args,
     ]
@@ -712,7 +783,7 @@ async def spawn_yt_avi_pipeline(
         "-analyzeduration", "250000",
         "-i", "pipe:0",
         *seek_args,
-        "-vf", build_video_filter(scale_mode),
+        "-vf", vf,
         "-pix_fmt", "yuvj420p",
         "-r", str(target_fps),
         "-fps_mode", "cfr",
@@ -732,6 +803,49 @@ async def spawn_yt_avi_pipeline(
         stderr=asyncio.subprocess.PIPE,
     )
     return yt_proc, ff_proc
+
+
+async def spawn_local_avi_pipeline(
+    local_path: str,
+    scale_mode: str,
+    target_fps: int,
+    jpeg_quality: int,
+    start_sec: float = 0.0,
+    norm: bool = True,
+    portrait: bool = True,
+) -> Tuple[Optional[asyncio.subprocess.Process], asyncio.subprocess.Process]:
+    ffmpeg_bin = shutil.which("ffmpeg") or "ffmpeg"
+    af = build_audio_filter(norm)
+    vf = build_video_filter(scale_mode, portrait=portrait)
+    seek_args = ["-ss", f"{start_sec:.2f}"] if start_sec > 0.5 else []
+    ff_cmd = [
+        ffmpeg_bin,
+        "-hide_banner", "-loglevel", "error",
+        "-probesize", "32768",
+        "-analyzeduration", "100000",
+        *seek_args,
+        "-i", local_path,
+        "-vf", vf,
+        "-sws_flags", "fast_bilinear",
+        "-pix_fmt", "yuvj420p",
+        "-r", str(target_fps),
+        "-fps_mode", "cfr",
+        "-vcodec", "mjpeg",
+        "-q:v", str(jpeg_quality),
+        "-ac", "1",
+        "-ar", "22050",
+        "-af", af,
+        "-acodec", "pcm_s16le",
+        "-f", "avi",
+        "pipe:1",
+    ]
+    ff_proc = await asyncio.create_subprocess_exec(
+        *ff_cmd,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    return None, ff_proc
 
 
 _THUMB_CACHE: Dict[Tuple[int, str], bytes] = {}

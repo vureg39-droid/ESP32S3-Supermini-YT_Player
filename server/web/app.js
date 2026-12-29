@@ -209,7 +209,7 @@
   }
 
   function isYoutubeUrl(str) {
-    return /^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(str);
+    return /^https?:\/\/(www\.|m\.|vt\.|vm\.)?(youtube\.com|youtu\.be|tiktok\.com)\//i.test(str);
   }
 
   // ---------------------------------------------------------------------------
@@ -544,12 +544,119 @@
     });
   }
 
+  function renderTikTokTab(tk) {
+    const stEl = $("tkStatusText");
+    if (stEl && tk.status) stEl.textContent = tk.status;
+
+    const acctBadge = $("tkAccountBadge");
+    const btnLogin = $("btnTkLogin");
+    const btnLogout = $("btnTkLogout");
+    const feedSel = $("tkFeedModeSel");
+    const loggedIn = !!tk.logged_in;
+    const relogin = !!tk.needs_relogin;
+    const pending = !!tk.login_pending;
+
+    if (acctBadge) {
+      if (pending) {
+        acctBadge.textContent = "Đang chờ quét QR...";
+        acctBadge.classList.add("off");
+      } else if (loggedIn && relogin) {
+        acctBadge.textContent = `${tk.account_name || "Tài khoản"} · Cần xác minh lại`;
+        acctBadge.classList.add("off");
+      } else if (loggedIn) {
+        acctBadge.textContent = `Đã đăng nhập ${tk.account_name || "TikTok"}`;
+        acctBadge.classList.remove("off");
+      } else {
+        acctBadge.textContent = "Chưa đăng nhập";
+        acctBadge.classList.add("off");
+      }
+    }
+    if (btnLogin) {
+      btnLogin.hidden = loggedIn && !relogin;
+      btnLogin.textContent = pending ? "Đang chờ quét QR..." : (relogin ? "Đăng nhập lại" : "Đăng nhập QR");
+    }
+    if (btnLogout) btnLogout.hidden = !loggedIn;
+    if (feedSel) {
+      feedSel.hidden = !loggedIn;
+      if (tk.feed_mode && document.activeElement !== feedSel) feedSel.value = tk.feed_mode;
+    }
+
+    const cdpBadge = $("tkCdpBadge");
+    if (cdpBadge) {
+      cdpBadge.textContent = `Sẵn sàng ${tk.cached_count || 0} clip`;
+      cdpBadge.classList.remove("off");
+    }
+    const cntEl = $("tkCountBadge");
+    if (cntEl) cntEl.textContent = `#${tk.clip_seq || 1} · ${tk.total || 0} clip`;
+    const regSel = $("tkRegionSel");
+    if (regSel && tk.region && document.activeElement !== regSel) {
+      regSel.value = tk.region;
+    }
+    const rotBtn = $("btnTkRotToggle");
+    if (rotBtn && tk.rotation !== undefined) {
+      const degs = [0, 90, 180, 270];
+      rotBtn.textContent = `Xoay: ${degs[Number(tk.rotation) & 3]}°`;
+    }
+
+    const grid = $("tkQueueGrid");
+    if (!grid) return;
+    const items = Array.isArray(tk.items) ? tk.items : [];
+    if (!items.length) {
+      grid.innerHTML = '<div class="empty-msg">Đang tự động nạp video TikTok từ server...</div>';
+      return;
+    }
+    const curIdx = Number(tk.index || 0);
+    grid.innerHTML = items.map((it, idx) => {
+      const active = idx === curIdx;
+      const pill = active
+        ? '<span class="pc-state-pill on">Đang phát</span>'
+        : (it.cached ? '<span class="pc-state-pill on">Sẵn sàng</span>' : `<span class="pc-state-pill">#${idx + 1}</span>`);
+      return `
+        <article class="pc-app-card${active ? " running" : ""}">
+          <div class="pc-app-top">
+            <div class="pc-app-title">
+              <b>${esc(it.title || "TikTok Video")}</b>
+              <small>${esc(it.channel || "@tiktok")}${it.duration_str ? " · " + esc(it.duration_str) : ""}</small>
+            </div>
+            ${pill}
+          </div>
+          <div class="acts">
+            <button type="button" class="btn btn-primary btn-sm" data-tkplay="${idx}">${ICO_PLAY}<span>Phát</span></button>
+            <button type="button" class="btn btn-danger btn-sm" data-tkdel="${idx}" aria-label="Xóa khỏi hàng đợi">${ICO_TRASH}</button>
+          </div>
+        </article>`;
+    }).join("");
+
+    grid.querySelectorAll("[data-tkplay]").forEach((b) => {
+      b.onclick = async () => {
+        try {
+          await apiJson("/api/tiktok", { method: "POST", body: JSON.stringify({ action: "play", index: Number(b.dataset.tkplay) }) });
+          flash("Đang phát clip TikTok (xoay dọc)...");
+        } catch (err) {
+          flash(`Lỗi: ${err.message}`);
+        }
+      };
+    });
+    grid.querySelectorAll("[data-tkdel]").forEach((b) => {
+      b.onclick = async () => {
+        try {
+          const res = await apiJson("/api/tiktok", { method: "POST", body: JSON.stringify({ action: "remove", index: Number(b.dataset.tkdel) }) });
+          renderTikTokTab(res);
+        } catch (err) {
+          flash(`Lỗi: ${err.message}`);
+        }
+      };
+    });
+  }
+
   function updateTabUI() {
     document.querySelectorAll("#tabBar .nav-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.t === activeTab);
     });
     const isList = ["results", "recommend", "radio", "favorites", "history"].includes(activeTab);
     $("tabList").hidden = !isList;
+    const tabTk = $("tabTiktok");
+    if (tabTk) tabTk.hidden = activeTab !== "tiktok";
     const tabPc = $("tabPc");
     if (tabPc) tabPc.hidden = activeTab !== "pc";
     $("tabSettings").hidden = activeTab !== "settings";
@@ -565,6 +672,16 @@
       return;
     }
     if (activeTab === "settings" || activeTab === "stats") return;
+
+    if (activeTab === "tiktok") {
+      try {
+        const d = await apiJson("/api/tiktok");
+        renderTikTokTab(d);
+      } catch (err) {
+        if (!isLocked) flash(`Lỗi tải TikTok: ${err.message}`);
+      }
+      return;
+    }
 
     if (activeTab === "pc") {
       try {
@@ -649,6 +766,14 @@
     $("setNorm").checked = cfg.norm !== false;
     $("setSponsor").checked = cfg.sponsor_block !== false;
     if (document.activeElement !== $("setCity") && cfg.city) $("setCity").value = cfg.city;
+    const tkAuto = $("setTkAutoNext");
+    if (tkAuto && cfg.tiktok_auto_next !== undefined) tkAuto.checked = !!cfg.tiktok_auto_next;
+    const tkBr = $("tkBrowserSel");
+    if (tkBr && cfg.tiktok_browser && document.activeElement !== tkBr) tkBr.value = cfg.tiktok_browser;
+    const tkRotBtn = $("btnTkRotToggle");
+    if (tkRotBtn && cfg.tiktok_rotation !== undefined) {
+      tkRotBtn.textContent = `Xoay dọc: ${Number(cfg.tiktok_rotation) === 2 ? "180°" : "0°"}`;
+    }
 
     const step = cfg.seek_step || 10;
     $("btnSeekBack").textContent = `-${step}s`;
@@ -892,6 +1017,105 @@
     pushSettings({ rotation: nextRot });
   };
 
+  // TikTok Feed tab bindings
+  const tkAddForm = $("tkAddForm");
+  if (tkAddForm) {
+    tkAddForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const src = $("tkSourceInp").value.trim();
+      if (!src) return;
+      try {
+        const res = await apiJson("/api/tiktok", {
+          method: "POST",
+          body: JSON.stringify({ action: "add", source: src, play: true }),
+        });
+        $("tkSourceInp").value = "";
+        renderTikTokTab(res);
+        flash(res.msg || "Đã thêm vào TikTok");
+      } catch (err) {
+        flash(`Lỗi: ${err.message}`);
+      }
+    };
+  }
+  const btnTkLogin = $("btnTkLogin");
+  if (btnTkLogin) {
+    btnTkLogin.onclick = async () => {
+      try {
+        const res = await apiJson("/api/tiktok", { method: "POST", body: JSON.stringify({ action: "login_start" }) });
+        renderTikTokTab(res);
+        flash(res.msg || "Hãy quét mã QR trên cửa sổ TikTok");
+      } catch (err) {
+        flash(`Lỗi: ${err.message}`);
+      }
+    };
+  }
+  const btnTkLogout = $("btnTkLogout");
+  if (btnTkLogout) {
+    btnTkLogout.onclick = async () => {
+      try {
+        const res = await apiJson("/api/tiktok", { method: "POST", body: JSON.stringify({ action: "logout" }) });
+        renderTikTokTab(res);
+        flash(res.msg || "Đã đăng xuất tài khoản TikTok");
+      } catch (err) {
+        flash(`Lỗi: ${err.message}`);
+      }
+    };
+  }
+  const tkFeedModeSel = $("tkFeedModeSel");
+  if (tkFeedModeSel) {
+    tkFeedModeSel.onchange = async (e) => {
+      try {
+        const res = await apiJson("/api/tiktok", { method: "POST", body: JSON.stringify({ action: "set_feed_mode", mode: e.target.value }) });
+        renderTikTokTab(res);
+        flash(res.msg || "Đã đổi nguồn đề xuất");
+      } catch (err) {
+        flash(`Lỗi: ${err.message}`);
+      }
+    };
+  }
+  const tkRegionSel = $("tkRegionSel");
+  if (tkRegionSel) {
+    tkRegionSel.onchange = async (e) => {
+      try {
+        const res = await apiJson("/api/tiktok", { method: "POST", body: JSON.stringify({ action: "set_region", region: e.target.value }) });
+        renderTikTokTab(res);
+        flash(res.msg || `Đã chuyển vùng ${e.target.value}`);
+      } catch (err) {
+        flash(`Lỗi: ${err.message}`);
+      }
+    };
+  }
+  const setTkAutoNext = $("setTkAutoNext");
+  if (setTkAutoNext) {
+    setTkAutoNext.onchange = (e) => pushSettings({ tiktok_auto_next: e.target.checked });
+  }
+  const btnTkRotToggle = $("btnTkRotToggle");
+  if (btnTkRotToggle) {
+    btnTkRotToggle.onclick = () => {
+      const degs = [0, 90, 180, 270];
+      const nextRot = (Number(currentSettings.tiktok_rotation || 0) + 1) & 3;
+      btnTkRotToggle.textContent = `Xoay: ${degs[nextRot]}°`;
+      pushSettings({ tiktok_rotation: nextRot });
+    };
+  }
+  const btnTkMore = $("btnTkMore");
+  if (btnTkMore) {
+    btnTkMore.onclick = async () => {
+      if ($("tkStatusText")) $("tkStatusText").textContent = "Đang nạp thêm clip từ server...";
+      try {
+        const res = await apiJson("/api/tiktok", { method: "POST", body: JSON.stringify({ action: "fetch_more" }) });
+        renderTikTokTab(res);
+        flash(res.msg || "Đã nạp thêm clip TikTok");
+      } catch (err) {
+        flash(`Lỗi: ${err.message}`);
+      }
+    };
+  }
+  const btnTkPrev = $("btnTkPrev");
+  if (btnTkPrev) btnTkPrev.onclick = () => apiJson("/api/tiktok", { method: "POST", body: JSON.stringify({ action: "prev" }) }).catch((err) => flash(err.message));
+  const btnTkNext = $("btnTkNext");
+  if (btnTkNext) btnTkNext.onclick = () => apiJson("/api/tiktok", { method: "POST", body: JSON.stringify({ action: "next" }) }).catch((err) => flash(err.message));
+
   // PC Control tab bindings
   const btnPcRefresh = $("btnPcRefresh");
   if (btnPcRefresh) btnPcRefresh.onclick = () => loadTab();
@@ -1026,6 +1250,12 @@
     sseConn = new EventSource("/api/events");
     sseConn.addEventListener("state", (ev) => {
       try { applyState(JSON.parse(ev.data)); } catch (_) {}
+    });
+    sseConn.addEventListener("tiktok", (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (d && activeTab === "tiktok") renderTikTokTab(d);
+      } catch (_) {}
     });
     sseConn.addEventListener("pc_apps", (ev) => {
       try {

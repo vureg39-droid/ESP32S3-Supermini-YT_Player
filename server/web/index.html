@@ -37,6 +37,10 @@
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           <span>Tìm kiếm</span>
         </button>
+        <button type="button" class="nav-btn" data-t="tiktok">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/></svg>
+          <span>TikTok</span>
+        </button>
         <button type="button" class="nav-btn" data-t="recommend">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
           <span>Đề xuất</span>
@@ -220,6 +224,63 @@
                 </div>
               </div>
             </div>
+          </div>
+        </section>
+
+        <!-- TikTok Endless Stream Control Tab -->
+        <section id="tabTiktok" class="pc-grid" hidden>
+          <div class="panel-box">
+            <div class="panel-head">
+              <h2>TikTok · Xoay 4 hướng</h2>
+              <div class="pc-head-acts">
+                <label class="set-row" for="setTkAutoNext" style="gap:8px;padding:0">
+                  <span class="muted-text">Tự chuyển clip</span>
+                  <input type="checkbox" id="setTkAutoNext" class="switch" />
+                </label>
+                <span class="badge-secure off" id="tkAccountBadge">Chưa đăng nhập</span>
+              </div>
+            </div>
+            <div class="pc-add-row" style="margin-bottom:8px;flex-wrap:wrap">
+              <button type="button" class="btn btn-primary" id="btnTkLogin">Đăng nhập QR</button>
+              <button type="button" class="btn btn-danger" id="btnTkLogout" hidden>Đăng xuất</button>
+              <label class="sr-only" for="tkFeedModeSel">Nguồn đề xuất TikTok</label>
+              <select id="tkFeedModeSel" hidden>
+                <option value="foryou">For You cá nhân</option>
+                <option value="following">Đang follow</option>
+                <option value="server">Server chung</option>
+              </select>
+              <label class="sr-only" for="tkRegionSel">Khu vực TikTok</label>
+              <select id="tkRegionSel">
+                <option value="VN">VN</option>
+                <option value="KR">KR</option>
+                <option value="JP">JP</option>
+                <option value="US">US</option>
+                <option value="SG">SG</option>
+                <option value="TH">TH</option>
+                <option value="GB">GB</option>
+              </select>
+              <span class="badge-secure" id="tkCdpBadge">Sẵn sàng 0 clip</span>
+            </div>
+            <form class="pc-add-form" id="tkAddForm" autocomplete="off">
+              <div class="pc-add-row" style="flex-wrap:wrap">
+                <label class="sr-only" for="tkSourceInp">Link TikTok hoặc @kênh</label>
+                <input type="text" id="tkSourceInp" placeholder="Dán link TikTok hoặc @kênh..." maxlength="300" required />
+                <button type="submit" class="btn btn-secondary" id="btnTkAdd">Thêm</button>
+                <button type="button" class="btn btn-secondary" id="btnTkMore">Nạp thêm</button>
+                <button type="button" class="btn btn-secondary" id="btnTkRotToggle">Xoay: 0°</button>
+                <button type="button" class="btn btn-secondary" id="btnTkPrev">Trước</button>
+                <button type="button" class="btn btn-primary" id="btnTkNext">Kế</button>
+              </div>
+              <p class="helper-text" id="tkStatusText">Đăng nhập QR 1 lần để tự động lưu phiên tài khoản &amp; đồng bộ For You cá nhân. Hết clip tự động chuyển sang clip kế tiếp.</p>
+            </form>
+          </div>
+
+          <div class="panel-box">
+            <div class="panel-head">
+              <h2>Danh sách clip TikTok</h2>
+              <span class="muted-text mono" id="tkCountBadge">0 clip</span>
+            </div>
+            <div class="pc-apps-grid" id="tkQueueGrid"></div>
           </div>
         </section>
 

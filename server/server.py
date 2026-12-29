@@ -24,6 +24,7 @@ except ImportError:
 
 from pc_control_service import PcControlService
 from storage import Storage
+from tiktok_service import TikTokService
 from tts_service import synthesize_tts_pcm
 from weather_service import get_weather
 from youtube_service import (
@@ -38,6 +39,7 @@ from youtube_service import (
     resolve_video,
     search_youtube,
     spawn_audio_only_pipeline,
+    spawn_local_avi_pipeline,
     spawn_yt_avi_pipeline,
     suggest_youtube,
 )
@@ -69,6 +71,7 @@ PKT_PC_APPS_DATA = 0x11
 PKT_PC_ACTION_RESP = 0x12
 PKT_PC_QUICK_DATA = 0x13
 PKT_TTS_PCM = 0x14
+PKT_TIKTOK_DATA = 0x15
 
 # ESP32 -> Server
 PKT_HELLO = 0x80
@@ -93,6 +96,7 @@ PKT_PC_APP_EXEC = 0x92
 PKT_PC_QUICK_CMD = 0x93
 PKT_PC_QUICK_REQ = 0x94
 PKT_TTS_REQ = 0x95
+PKT_TIKTOK_REQ = 0x96
 
 WEB_DIR = Path(__file__).parent / "web"
 
@@ -119,18 +123,27 @@ def get_lan_ips() -> List[str]:
 
 
 class UdpDiscoveryProtocol(asyncio.DatagramProtocol):
-    def __init__(self, tcp_port: int) -> None:
+    def __init__(self, tcp_port: int, hub: Optional["ESPYouTubeHub"] = None) -> None:
         self.tcp_port = tcp_port
+        self.hub = hub
         self.transport: Optional[asyncio.DatagramTransport] = None
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = transport  # type: ignore
 
     def datagram_received(self, data: bytes, addr: Tuple[str, int]) -> None:
+        if not self.transport:
+            return
         msg = data.decode("utf-8", errors="ignore").strip()
-        if msg == "ESPYT_DISCOVER" and self.transport:
+        if msg == "ESPYT_DISCOVER":
             reply = f"ESPYT_SERVER:{self.tcp_port}".encode("utf-8")
             self.transport.sendto(reply, addr)
+        elif msg.startswith("ESPYT_COMPANION:") and self.hub is not None:
+            parts = msg.split(":", 2)
+            ip = (parts[1] if len(parts) > 1 and parts[1] else addr[0]).strip()
+            if ip and not ip.startswith("127.") and ip != self.hub.companion_ip:
+                self.hub.companion_ip = ip
+                print(f"[COMPANION] Linked N16R8 at {ip}")
 
 
 class ESPYouTubeHub:
@@ -139,6 +152,8 @@ class ESPYouTubeHub:
         self.udp_port = udp_port
         self.storage = Storage()
         self.pc_control = PcControlService()
+        self.tiktok = TikTokService()
+        self._sync_tk_profile()
 
         self.esp_reader: Optional[asyncio.StreamReader] = None
         self.esp_writer: Optional[asyncio.StreamWriter] = None
@@ -151,6 +166,15 @@ class ESPYouTubeHub:
         self.udp_video_sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 131072)
         self.udp_video_sock.setblocking(False)
         self.udp_frame_seq: int = 0
+
+        # Parallel N16R8 Companion Node (OLED + Offline TTS/Audio mirror, never in video path)
+        self.companion_ip: str = ""
+        self._companion_udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._companion_udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        self._companion_udp_sock.setblocking(False)
+        self._last_companion_bcast: float = 0.0
+        self._last_companion_probe: float = 0.0
+        self._last_pc_stats: Dict[str, Any] = {}
 
         self.sse_clients: Set[asyncio.Queue] = set()
 
@@ -169,6 +193,10 @@ class ESPYouTubeHub:
         self.stream_start_offset_sec: float = 0.0
         self.esp_audio_ms: float = 0.0
         self.esp_audio_rx_t: float = 0.0
+        self.in_tiktok_mode: bool = False
+        self._tk_skip_streak: int = 0
+        self._tk_req_seq: int = 0
+        self._last_tk_sig: Optional[Tuple[Any, ...]] = None
         self.esp_audio_playing: bool = False
 
         # Telemetry
@@ -381,7 +409,8 @@ class ESPYouTubeHub:
                 self._tts_gen += 1
                 if self._tts_task and not self._tts_task.done():
                     self._tts_task.cancel()
-                await self.stop_stream(notify_esp=False)
+                async with self._stream_op_lock:
+                    await self._stop_stream_locked(notify_esp=False)
                 self.notify_sse()
             with contextlib.suppress(Exception):
                 writer.close()
@@ -441,6 +470,7 @@ class ESPYouTubeHub:
             return
 
         if pkt_type == PKT_STOP_REQ:
+            self.in_tiktok_mode = False
             await self.stop_stream(notify_esp=False)
             return
 
@@ -548,6 +578,47 @@ class ESPYouTubeHub:
                 gen = self._tts_gen
                 self._tts_task = asyncio.create_task(self._stream_tts(text, lang, gen))
             return
+
+        if pkt_type == PKT_TIKTOK_REQ:
+            data = json.loads(payload.decode("utf-8")) if payload else {}
+            action = str(data.get("action") or "open").strip().lower()
+            asyncio.create_task(self._handle_esp_tiktok(action))
+            return
+
+    def _probe_companion_sync(self) -> str:
+        with contextlib.suppress(Exception):
+            mdns_ip = socket.gethostbyname("n16r8.local")
+            if mdns_ip and not mdns_ip.startswith("127."):
+                if mdns_ip != self.companion_ip:
+                    print(f"[COMPANION] Resolved n16r8.local -> {mdns_ip}")
+                self.companion_ip = mdns_ip
+                return mdns_ip
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sock.settimeout(0.25)
+            targets = ["255.255.255.255"]
+            for lip in get_lan_ips():
+                parts = lip.split(".")
+                if len(parts) == 4:
+                    sub = f"{parts[0]}.{parts[1]}.{parts[2]}.255"
+                    if sub not in targets:
+                        targets.append(sub)
+            for tgt in targets:
+                with contextlib.suppress(Exception):
+                    sock.sendto(b"ESPYT_COMPANION_DISCOVER", (tgt, 8896))
+            data, addr = sock.recvfrom(128)
+            msg = data.decode("utf-8", errors="ignore").strip()
+            if msg.startswith("ESPYT_COMPANION:"):
+                ip = msg.split(":", 2)[1] or addr[0]
+                self.companion_ip = ip
+                return ip
+        except Exception:
+            pass
+        finally:
+            with contextlib.suppress(Exception):
+                sock.close()
+        return ""
 
     async def _stream_tts(self, text: str, lang: str, gen: int) -> None:
         with contextlib.suppress(asyncio.CancelledError):
@@ -721,6 +792,7 @@ class ESPYouTubeHub:
     async def _handle_esp_pc_stats(self) -> None:
         try:
             stats = await asyncio.to_thread(self._collect_pc_stats_sync)
+            self._last_pc_stats = dict(stats)
             await self.send_json(PKT_PC_STATS_DATA, stats)
         except Exception as exc:
             print(f"[PC] Stats error: {exc}")
@@ -775,10 +847,169 @@ class ESPYouTubeHub:
         self.notify_sse()
 
     async def stop_stream(self, notify_esp: bool = True) -> None:
+        was_tk = self.in_tiktok_mode
+        self.in_tiktok_mode = False
         async with self._stream_op_lock:
             await self._stop_stream_locked(notify_esp=notify_esp)
+        if was_tk:
+            await self.tiktok.reset_session(clear_disk=True)
+            self.notify_sse_json("tiktok", self._tiktok_snapshot())
 
-    async def start_play(self, url_or_query: str, start_sec: float = 0.0, record_history: bool = True) -> Dict[str, Any]:
+    def _tk_is_portrait(self) -> bool:
+        return (int(self.storage.settings.get("tiktok_rotation", 0)) & 3) in (0, 2)
+
+    def _tk_profile(self, cfg: Optional[Dict[str, Any]] = None) -> Tuple[int, int, bool, bool]:
+        s = cfg if cfg is not None else self.storage.settings
+        fps = min(15, max(10, int(s.get("target_fps", 15))))
+        qual = max(14, int(s.get("jpeg_quality", 14)))
+        norm = bool(s.get("norm", True))
+        portrait = (int(s.get("tiktok_rotation", 0)) & 3) in (0, 2)
+        return fps, qual, norm, portrait
+
+    def _sync_tk_profile(self) -> None:
+        fps, qual, norm, portrait = self._tk_profile()
+        self.tiktok.set_stream_profile(
+            fps=fps,
+            qual=qual,
+            norm=norm,
+            portrait=portrait,
+        )
+
+    def _ensure_tk_prefetch(self, skip_current: bool = False) -> None:
+        self._sync_tk_profile()
+        fps, qual, norm, portrait = self._tk_profile()
+        self.tiktok.ensure_prefetch(
+            window_ahead=4,
+            window_behind=1,
+            fps=fps,
+            qual=qual,
+            norm=norm,
+            portrait=portrait,
+            skip_current=skip_current,
+        )
+
+    async def tiktok_auto_sync_watcher(self) -> None:
+        while True:
+            await asyncio.sleep(1.5 if self.tiktok.login_pending else 2.5)
+            try:
+                if self.tiktok.login_pending:
+                    ok_login, _ = await self.tiktok.poll_login_status()
+                    if ok_login and self.in_tiktok_mode:
+                        await self.tiktok.fetch_more(min_new=5, max_calls=2, quiet=True)
+                elif self.in_tiktok_mode:
+                    if self.tiktok.remaining_ahead() < 10 or len(self.tiktok.items) < 10:
+                        await self.tiktok.fetch_more(min_new=4, max_calls=2, quiet=True)
+                    self._ensure_tk_prefetch(skip_current=(self.playback_state == "playing"))
+
+                snap = self._tiktok_snapshot()
+                sig = (
+                    int(snap.get("total", 0)),
+                    int(snap.get("cached_count", 0)),
+                    int(snap.get("clip_seq", 1)),
+                    str(snap.get("region", "VN")),
+                    bool(snap.get("logged_in", False)),
+                    bool(snap.get("login_pending", False)),
+                    bool(snap.get("needs_relogin", False)),
+                    str(snap.get("feed_mode", "server")),
+                    bool(self.in_tiktok_mode),
+                )
+                if sig != self._last_tk_sig:
+                    self._last_tk_sig = sig
+                    if self.sse_clients:
+                        self.notify_sse_json("tiktok", snap)
+            except Exception:
+                pass
+
+    def _tiktok_snapshot(self) -> Dict[str, Any]:
+        s = self.storage.settings
+        fps, qual, norm, portrait = self._tk_profile(s)
+        snap = self.tiktok.snapshot(
+            fps=fps,
+            qual=qual,
+            norm=norm,
+            portrait=portrait,
+        )
+        snap["rotation"] = int(s.get("tiktok_rotation", 0)) & 3
+        return snap
+
+    async def _handle_esp_tiktok(self, action: str, auto: bool = False) -> None:
+        self._tk_req_seq += 1
+        req_seq = self._tk_req_seq
+        was_in_tk = self.in_tiktok_mode
+        self.in_tiktok_mode = True
+        if not auto:
+            self._tk_skip_streak = 0
+        if action == "refresh" or (action == "open" and not was_in_tk):
+            await self.send_json(PKT_TIKTOK_DATA, {"ok": True, "loading": True, "status": "Đang làm mới đề xuất TikTok...", "total": 0})
+            await self.tiktok.reset_session(clear_disk=True)
+            await self.tiktok.fetch_more(min_new=5, max_calls=3)
+            if req_seq != self._tk_req_seq:
+                return
+            self._ensure_tk_prefetch(skip_current=True)
+            self.notify_sse_json("tiktok", self._tiktok_snapshot())
+        elif not self.tiktok.items:
+            await self.send_json(PKT_TIKTOK_DATA, {"ok": True, "loading": True, "status": "Đang nạp đề xuất TikTok...", "total": 0})
+            await self.tiktok.fetch_more(min_new=5, max_calls=3)
+            if req_seq != self._tk_req_seq:
+                return
+            self._ensure_tk_prefetch(skip_current=True)
+            self.notify_sse_json("tiktok", self._tiktok_snapshot())
+
+        if not self.tiktok.items:
+            await self.send_json(PKT_TIKTOK_DATA, {"ok": False, "loading": False, "status": self.tiktok.status, "total": 0})
+            return
+
+        if action == "next":
+            if self.tiktok.remaining_ahead() <= 1:
+                await self.tiktok.fetch_more(min_new=4, max_calls=2, quiet=True)
+                if req_seq != self._tk_req_seq:
+                    return
+            item = self.tiktok.step(+1)
+            if self.tiktok.remaining_ahead() < 8:
+                asyncio.create_task(self.tiktok.fetch_more(min_new=4, max_calls=2, quiet=True))
+        elif action == "prev":
+            item = self.tiktok.step(-1)
+        else:
+            item = self.tiktok.get_current()
+
+        if req_seq != self._tk_req_seq:
+            return
+        if not item:
+            self.notify_sse_json("tiktok", self._tiktok_snapshot())
+            await self.send_json(PKT_TIKTOK_DATA, {"ok": False, "loading": False, "status": self.tiktok.status, "total": 0})
+            return
+
+        slide_dir = 1 if action == "next" else (-1 if action == "prev" else 0)
+        try:
+            await self.start_play(
+                str(item["url"]),
+                record_history=False,
+                force_tiktok=True,
+                tk_idx=self.tiktok.clip_seq,
+                tk_total=0,
+                fallback_meta=item,
+                slide_dir=slide_dir,
+            )
+            self.notify_sse_json("tiktok", self._tiktok_snapshot())
+        except Exception as exc:
+            if len(self.tiktok.items) > 1 and self._tk_skip_streak < 3 and self.in_tiktok_mode:
+                self._tk_skip_streak += 1
+                asyncio.create_task(self._handle_esp_tiktok("next", auto=True))
+                return
+            msg = f"Không phát được clip: {str(exc)[:48]}"
+            await self.send_json(PKT_TIKTOK_DATA, {"ok": False, "loading": False, "status": msg, "total": len(self.tiktok.items)})
+
+    async def start_play(
+        self,
+        url_or_query: str,
+        start_sec: float = 0.0,
+        record_history: bool = True,
+        force_tiktok: bool = False,
+        tk_idx: int = 0,
+        tk_total: int = 0,
+        fallback_meta: Optional[Dict[str, Any]] = None,
+        slide_dir: int = 0,
+    ) -> Dict[str, Any]:
         async with self._stream_op_lock:
             await self._stop_stream_locked(notify_esp=False)
             self.stream_gen += 1
@@ -788,17 +1019,84 @@ class ESPYouTubeHub:
 
             print(f"[PLAY] Resolving: {url_or_query}")
             radio = find_radio_station(url_or_query)
+            browser = str(self.storage.settings.get("tiktok_browser", "none"))
+            is_tk_url = force_tiktok or ("tiktok.com" in str(url_or_query).lower())
+            if self.in_tiktok_mode and not is_tk_url:
+                self.in_tiktok_mode = False
+                await self.tiktok.reset_session(clear_disk=True)
+            else:
+                self.in_tiktok_mode = is_tk_url
+            tk_cookie_file = (self.tiktok.cookies_file_path() or "") if is_tk_url else ""
+            cached_tk = self.tiktok.get_cached_clip(url_or_query) if is_tk_url else None
+            if is_tk_url and cached_tk is None and self.tiktok.is_prefetching(url_or_query):
+                await self.tiktok.wait_for_prefetch(url_or_query, timeout=0.35)
+                cached_tk = self.tiktok.get_cached_clip(url_or_query)
             if radio is not None:
                 info = radio
+            elif cached_tk is not None:
+                info = {
+                    "id": cached_tk["id"],
+                    "title": cached_tk["title"],
+                    "channel": cached_tk["channel"],
+                    "duration": cached_tk["duration"],
+                    "duration_str": cached_tk["duration_str"],
+                    "url": cached_tk["url"],
+                    "local_path": cached_tk["path"],
+                    "thumbnail": "",
+                    "is_live": False,
+                    "is_tiktok": True,
+                }
+            elif is_tk_url and fallback_meta and fallback_meta.get("play_url"):
+                info = {
+                    "id": str(fallback_meta.get("id") or "tk_clip"),
+                    "title": str(fallback_meta.get("title") or "TikTok For You"),
+                    "channel": str(fallback_meta.get("channel") or "@tiktok"),
+                    "duration": int(fallback_meta.get("duration") or 0),
+                    "duration_str": str(fallback_meta.get("duration_str") or ""),
+                    "url": str(fallback_meta.get("url") or url_or_query),
+                    "stream_url": str(fallback_meta["play_url"]),
+                    "http_headers": {},
+                    "info_json_path": "",
+                    "thumbnail": "",
+                    "is_live": False,
+                    "is_tiktok": True,
+                }
             else:
                 try:
-                    info = await resolve_video(url_or_query)
+                    info = await resolve_video(
+                        url_or_query,
+                        cookies_browser=browser if is_tk_url else "none",
+                        cookies_file=tk_cookie_file,
+                    )
                 except Exception as exc:
                     print(f"[PLAY] Resolve failed: {exc}")
                     self.playback_state = "idle"
                     self.notify_sse()
                     await self.send_json(PKT_STREAM_END, {"error": str(exc)})
                     raise
+
+            if is_tk_url:
+                info["is_tiktok"] = True
+                if fallback_meta:
+                    if not info.get("title") or info.get("title") == "TikTok Video":
+                        info["title"] = fallback_meta.get("title") or "TikTok Video"
+                    if not info.get("channel") or info.get("channel") == "@tiktok":
+                        info["channel"] = fallback_meta.get("channel") or "@tiktok"
+                info["tk_idx"] = tk_idx if tk_idx > 0 else self.tiktok.clip_seq
+                info["tk_total"] = int(tk_total or 0)
+                info["slide_dir"] = int(slide_dir or 0)
+                tk_fps, tk_qual, tk_norm, tk_port = self._tk_profile()
+                avi_ready = self.tiktok.get_cached_avi(
+                    str(info.get("url") or url_or_query),
+                    fps=tk_fps,
+                    qual=tk_qual,
+                    norm=tk_norm,
+                    portrait=tk_port,
+                )
+                if avi_ready:
+                    info["local_avi_path"] = avi_ready
+                # Immediately prefetch & pre-transcode next clips while current video streams
+                self._ensure_tk_prefetch(skip_current=True)
 
             print(f"[PLAY] Streaming '{info['title']}' (dur={info['duration']}s)")
 
@@ -808,7 +1106,7 @@ class ESPYouTubeHub:
             self.esp_audio_ms = 0.0
             self.esp_audio_rx_t = 0.0
             self.esp_audio_playing = False
-            if record_history and not info.get("is_live"):
+            if record_history and not info.get("is_live") and not info.get("is_tiktok"):
                 self.storage.add_history(info)
                 invalidate_recommend_cache()
                 asyncio.create_task(self._prewarm_recommend())
@@ -850,8 +1148,15 @@ class ESPYouTubeHub:
         scale_mode = str(settings["scale_mode"])
         norm = bool(settings.get("norm", True))
         is_live = bool(info.get("is_live")) or str(info.get("id", "")).startswith("radio:")
-        audio_only = is_live or (str(settings.get("play_mode", "video")) == "music")
-        sponsor_on = bool(settings.get("sponsor_block", True)) and not is_live
+        is_tiktok = bool(info.get("is_tiktok")) or ("tiktok.com" in str(info.get("url", "")).lower())
+        if is_tiktok:
+            target_fps, jpeg_quality, norm, portrait = self._tk_profile(settings)
+            scale_mode = "fit"
+        else:
+            portrait = False
+        audio_only = (not is_tiktok) and (is_live or (str(settings.get("play_mode", "video")) == "music"))
+        sponsor_on = bool(settings.get("sponsor_block", True)) and not is_live and not is_tiktok
+        cookies_browser = str(settings.get("tiktok_browser", "none")) if is_tiktok else "none"
 
         sponsor_segs: List[Tuple[float, float]] = []
         if sponsor_on and info.get("id"):
@@ -873,9 +1178,29 @@ class ESPYouTubeHub:
             "audio_only": audio_only,
             "is_live": is_live,
             "is_fav": self.storage.is_favorite(str(info.get("id") or "")),
+            "portrait": portrait,
+            "tiktok": is_tiktok,
+            "tk_idx": int(info.get("tk_idx") or 0),
+            "tk_total": int(info.get("tk_total") or 0),
+            "slide_dir": int(info.get("slide_dir") or 0),
         }
 
         direct_url = "" if (not allow_direct or is_live) else str(info.get("stream_url") or "")
+        local_path = str(info.get("local_path") or "")
+        local_avi_path = str(info.get("local_avi_path") or "")
+        avi_fh: Optional[Any] = None
+
+        class _AsyncAviFileReader:
+            def __init__(self, path: str) -> None:
+                self._fh = open(path, "rb")
+
+            async def read(self, n: int) -> bytes:
+                return await asyncio.to_thread(self._fh.read, max(4096, n))
+
+            def close(self) -> None:
+                with contextlib.suppress(Exception):
+                    self._fh.close()
+
         if audio_only:
             yt_proc, ff_proc = await spawn_audio_only_pipeline(
                 info["url"],
@@ -885,6 +1210,21 @@ class ESPYouTubeHub:
                 http_headers=info.get("http_headers") or {},
                 info_json_path=str(info.get("info_json_path") or "") if allow_direct else "",
                 norm=norm,
+            )
+        elif allow_direct and start_sec <= 0.5 and local_avi_path and Path(local_avi_path).is_file():
+            yt_proc = None
+            ff_proc = None
+            avi_fh = _AsyncAviFileReader(local_avi_path)
+            print(f"[PLAY] Instant pre-transcoded AVI hit: {Path(local_avi_path).name}")
+        elif allow_direct and local_path and Path(local_path).is_file():
+            yt_proc, ff_proc = await spawn_local_avi_pipeline(
+                local_path,
+                scale_mode=scale_mode,
+                target_fps=target_fps,
+                jpeg_quality=jpeg_quality,
+                start_sec=start_sec,
+                norm=norm,
+                portrait=portrait,
             )
         else:
             yt_proc, ff_proc = await spawn_yt_avi_pipeline(
@@ -897,6 +1237,9 @@ class ESPYouTubeHub:
                 http_headers=info.get("http_headers") or {},
                 info_json_path=str(info.get("info_json_path") or "") if allow_direct else "",
                 norm=norm,
+                portrait=portrait,
+                cookies_browser=cookies_browser,
+                cookies_file=(self.tiktok.cookies_file_path() or "") if is_tiktok else "",
             )
 
         aq: deque = deque()
@@ -922,11 +1265,12 @@ class ESPYouTubeHub:
         if yt_proc is not None:
             stderr_bufs["yt-dlp"] = bytearray()
             stderr_tasks.append(asyncio.create_task(_drain_stderr(yt_proc.stderr, stderr_bufs["yt-dlp"])))
-        stderr_bufs["ffmpeg"] = bytearray()
-        stderr_tasks.append(asyncio.create_task(_drain_stderr(ff_proc.stderr, stderr_bufs["ffmpeg"])))
+        if ff_proc is not None:
+            stderr_bufs["ffmpeg"] = bytearray()
+            stderr_tasks.append(asyncio.create_task(_drain_stderr(ff_proc.stderr, stderr_bufs["ffmpeg"])))
 
         async def pump_yt_to_ffmpeg() -> None:
-            if yt_proc is None or yt_proc.stdout is None or ff_proc.stdin is None:
+            if yt_proc is None or ff_proc is None or yt_proc.stdout is None or ff_proc.stdin is None:
                 return
             try:
                 while True:
@@ -942,12 +1286,12 @@ class ESPYouTubeHub:
                     ff_proc.stdin.close()
 
         pump_task: Optional[asyncio.Task[Any]] = (
-            asyncio.create_task(pump_yt_to_ffmpeg()) if yt_proc is not None else None
+            asyncio.create_task(pump_yt_to_ffmpeg()) if (yt_proc is not None and ff_proc is not None) else None
         )
 
         async def read_pcm_stream() -> None:
             nonlocal avi_done
-            assert ff_proc.stdout is not None
+            assert ff_proc is not None and ff_proc.stdout is not None
             stdout = ff_proc.stdout
             a_bytes = 0
             acc = bytearray()
@@ -976,8 +1320,10 @@ class ESPYouTubeHub:
 
         async def read_avi_stream() -> None:
             nonlocal avi_done
-            assert ff_proc.stdout is not None
-            stdout = ff_proc.stdout
+            stdout: Any = avi_fh if avi_fh is not None else (ff_proc.stdout if ff_proc is not None else None)
+            if stdout is None:
+                avi_done = True
+                return
             v_idx = 0
             a_bytes = 0
             try:
@@ -1060,10 +1406,13 @@ class ESPYouTubeHub:
 
         try:
             pre_deadline = time.monotonic() + (15.0 if is_live else 12.0)
-            while not avi_done and (len(aq) < 5 or (not audio_only and len(vq) < 4)) and time.monotonic() < pre_deadline:
+            min_aq = (4 if avi_fh is not None else 3) if is_tiktok else 5
+            min_vq = (3 if is_tiktok else 4) if not audio_only else 0
+            poll_sleep = 0.003 if is_tiktok else 0.015
+            while not avi_done and (len(aq) < min_aq or (not audio_only and len(vq) < min_vq)) and time.monotonic() < pre_deadline:
                 if self.esp_writer is None or self.esp_writer.is_closing():
                     return
-                await asyncio.sleep(0.015)
+                await asyncio.sleep(poll_sleep)
 
             if not aq and not vq:
                 if allow_direct and not is_live and (yt_proc is None or info.get("info_json_path")):
@@ -1074,6 +1423,12 @@ class ESPYouTubeHub:
                         self.stream_task = asyncio.create_task(
                             self._stream_worker(info, start_sec, gen, allow_direct=False, retry_count=retry_count)
                         )
+                    return
+                if is_tiktok and len(self.tiktok.items) > 1 and self._tk_skip_streak < 3 and gen == self.stream_gen:
+                    self._tk_skip_streak += 1
+                    print("[PLAY] Empty TikTok clip, auto-skipping to next...")
+                    handed_off = True
+                    asyncio.create_task(self._handle_esp_tiktok("next", auto=True))
                     return
                 await self.send_json(PKT_STREAM_END, {})
                 return
@@ -1089,6 +1444,13 @@ class ESPYouTubeHub:
 
             if not await self.send_json(PKT_STREAM_START, meta_payload):
                 return
+
+            last_pts_ms = 0
+            if is_tiktok and not audio_only and vq:
+                pts0, data0 = vq.popleft()
+                if not await self.send_packet(PKT_VIDEO_FRAME, data0, pts0):
+                    return
+                last_pts_ms = pts0
 
             if audio_only and not is_live and info.get("id"):
                 asyncio.create_task(self._push_thumbs([str(info["id"])], kind=1))
@@ -1149,7 +1511,14 @@ class ESPYouTubeHub:
                             premature_end = True
                             handed_off = True
                             break
-                        natural_end = True
+                        # Wait smoothly for buffered ESP32 playback tail before advancing
+                        max_tail = 900.0
+                        tail_ms = max(0.0, min(max_tail, float(last_pts_ms) - est_ms))
+                        if tail_ms > 40.0:
+                            end_wait = time.monotonic() + (tail_ms / 1000.0)
+                            while time.monotonic() < end_wait and gen == self.stream_gen:
+                                await asyncio.sleep(0.05)
+                        natural_end = (gen == self.stream_gen)
                         break
                     await asyncio.sleep(0.002)
                     continue
@@ -1164,6 +1533,10 @@ class ESPYouTubeHub:
                 if not ok:
                     break
 
+                if pts_ms > last_pts_ms:
+                    last_pts_ms = pts_ms
+                if is_tiktok and (pts_ms > 1500 or avi_done):
+                    self._tk_skip_streak = 0
                 self.stream_elapsed_sec = start_sec + (pts_ms / 1000.0)
 
                 # SponsorBlock auto-skip check
@@ -1190,32 +1563,58 @@ class ESPYouTubeHub:
                         self._stream_worker(info, resume_sec, gen, allow_direct=False, retry_count=retry_count + 1)
                     )
             elif not sb_skipped and not handed_off:
-                if natural_end and not is_live and bool(self.storage.settings.get("auto_next", True)) and gen == self.stream_gen:
+                if natural_end and is_tiktok and bool(self.storage.settings.get("tiktok_auto_next", True)) and len(self.tiktok.items) > 0 and gen == self.stream_gen:
+                    print(f"[TIKTOK] Auto-next after '{info.get('title', '')[:30]}'")
+                    asyncio.create_task(self._handle_esp_tiktok("next", auto=True))
+                elif natural_end and not is_tiktok and not is_live and bool(self.storage.settings.get("auto_next", True)) and gen == self.stream_gen:
                     asyncio.create_task(self._auto_next_after_end(str(info.get("id") or ""), gen))
                 elif gen == self.stream_gen:
                     await self.send_json(PKT_STREAM_END, {})
         finally:
+            if avi_fh is not None:
+                avi_fh.close()
             if pump_task is not None:
                 pump_task.cancel()
             avi_reader.cancel()
             for t in stderr_tasks:
                 t.cancel()
-            procs = [("ffmpeg", ff_proc)]
+            procs: List[Tuple[str, asyncio.subprocess.Process]] = []
+            if ff_proc is not None:
+                procs.append(("ffmpeg", ff_proc))
             if yt_proc is not None:
                 procs.insert(0, ("yt-dlp", yt_proc))
+            async def _reap_procs(to_reap: List[asyncio.subprocess.Process]) -> None:
+                for p in to_reap:
+                    if p.returncode is None:
+                        with contextlib.suppress(Exception):
+                            await asyncio.wait_for(p.wait(), timeout=1.2)
+                        if p.returncode is None:
+                            with contextlib.suppress(Exception):
+                                p.kill()
+                            with contextlib.suppress(Exception):
+                                await asyncio.wait_for(p.wait(), timeout=0.5)
+                    with contextlib.suppress(Exception):
+                        tr = getattr(p, "_transport", None)
+                        if tr is not None:
+                            tr.close()
+
+            reap_list: List[asyncio.subprocess.Process] = []
             for name, proc in procs:
                 if proc.returncode is None:
                     with contextlib.suppress(Exception):
                         proc.terminate()
+                    reap_list.append(proc)
+                else:
                     with contextlib.suppress(Exception):
-                        await asyncio.wait_for(proc.wait(), timeout=1.5)
-                    if proc.returncode is None:
-                        with contextlib.suppress(Exception):
-                            proc.kill()
+                        tr = getattr(proc, "_transport", None)
+                        if tr is not None:
+                            tr.close()
                 if (proc.returncode not in (0, None)) or premature_end or (not aq and not vq):
                     err_txt = bytes(stderr_bufs.get(name, b"")).decode(errors="ignore").strip()
                     if err_txt:
                         print(f"[{name}] exit={proc.returncode}: {err_txt}")
+            if reap_list:
+                asyncio.create_task(_reap_procs(reap_list))
             if not handed_off:
                 print(f"[PLAY] Stream ended for '{info['title']}'")
                 if gen == self.stream_gen and self.playback_state != "idle":
@@ -1229,15 +1628,41 @@ class ESPYouTubeHub:
         await self.send_json(PKT_SETTINGS, self._settings_payload())
         self.esp_telemetry["volume"] = new_cfg["volume"]
 
-        # Hot-reload stream seamlessly if video/audio mode parameters changed during playback
+        # Hot-reload stream seamlessly if video/audio/TikTok orientation parameters changed during playback
         stream_changed = any(
             prev.get(k) != new_cfg.get(k) for k in ("scale_mode", "target_fps", "jpeg_quality", "play_mode", "norm")
         )
-        if stream_changed and self.current_video and self.playback_state in ("playing", "paused"):
-            resume_sec = 0.0 if self.current_video.get("is_live") else max(0.0, self.stream_elapsed_sec)
-            asyncio.create_task(
-                self.start_play(self.current_video["url"], start_sec=resume_sec, record_history=False)
-            )
+        prev_tk_port = (int(prev.get("tiktok_rotation", 0)) & 3) in (0, 2)
+        new_tk_port = (int(new_cfg.get("tiktok_rotation", 0)) & 3) in (0, 2)
+        self._sync_tk_profile()
+        tk_orient_changed = self.in_tiktok_mode and (prev_tk_port != new_tk_port)
+        if prev.get("tiktok_rotation") != new_cfg.get("tiktok_rotation") or stream_changed:
+            self._ensure_tk_prefetch(skip_current=self.in_tiktok_mode)
+
+        if (stream_changed or tk_orient_changed) and self.current_video and self.playback_state in ("playing", "paused"):
+            if self.in_tiktok_mode and self.current_video.get("is_tiktok"):
+                self.current_video.pop("local_avi_path", None)
+                self.current_video["slide_dir"] = 0
+                tk_fps, tk_qual, tk_norm, _ = self._tk_profile(new_cfg)
+                avi_new = self.tiktok.get_cached_avi(
+                    str(self.current_video.get("url") or ""),
+                    fps=tk_fps,
+                    qual=tk_qual,
+                    norm=tk_norm,
+                    portrait=new_tk_port,
+                )
+                if avi_new:
+                    self.current_video["local_avi_path"] = avi_new
+                dur = float(self.current_video.get("duration") or 0)
+                resume_t = max(0.0, self.stream_elapsed_sec)
+                if dur > 0 and resume_t >= max(0.0, dur - 2.5):
+                    resume_t = 0.0
+                asyncio.create_task(self._safe_seek(resume_t))
+            else:
+                resume_sec = 0.0 if self.current_video.get("is_live") else max(0.0, self.stream_elapsed_sec)
+                asyncio.create_task(
+                    self.start_play(self.current_video["url"], start_sec=resume_sec, record_history=False)
+                )
         else:
             self.notify_sse()
         return new_cfg
@@ -1254,6 +1679,52 @@ class ESPYouTubeHub:
                 self.tx_frames_accum = 0
                 self.tx_window_t0 = now
             self.notify_sse()
+
+            if (now - self._last_companion_bcast) >= 1.0:
+                self._last_companion_bcast = now
+                probe_period = 15.0 if not self.companion_ip else 60.0
+                if (now - self._last_companion_probe) >= probe_period:
+                    self._last_companion_probe = now
+                    asyncio.create_task(asyncio.to_thread(self._probe_companion_sync))
+                with contextlib.suppress(Exception):
+                    if psutil is not None:
+                        vm = psutil.virtual_memory()
+                        cpu_pct = round(float(psutil.cpu_percent(interval=None)), 1)
+                        ram_pct = round(float(vm.percent), 1)
+                        ram_used = round(vm.used / (1024 ** 3), 1)
+                        ram_total = round(vm.total / (1024 ** 3), 1)
+                    else:
+                        cpu_pct = float(self._last_pc_stats.get("cpu") or 0.0)
+                        ram_pct = float(self._last_pc_stats.get("ram") or 0.0)
+                        ram_used = float(self._last_pc_stats.get("used") or 0.0)
+                        ram_total = float(self._last_pc_stats.get("total") or 0.0)
+                    esp_on = self.esp_writer is not None and not self.esp_writer.is_closing()
+                    cv = self.current_video or {}
+                    pkt = json.dumps({
+                        "playing": self.playback_state in ("playing", "paused"),
+                        "paused": self.playback_state == "paused",
+                        "esp_online": esp_on,
+                        "title": str(cv.get("title") or "")[:64],
+                        "state": self.playback_state,
+                        "fps": round(float(self.esp_telemetry.get("fps") or self.tx_fps or 0.0), 1),
+                        "kbps": round(float(self.esp_telemetry.get("rx_kbps") or self.tx_kbps or 0.0), 1),
+                        "pos": int(self.stream_elapsed_sec or 0),
+                        "dur": int(cv.get("duration") or 0),
+                        "cpu": cpu_pct,
+                        "ram": ram_pct,
+                        "ram_used": ram_used,
+                        "ram_total": ram_total,
+                        "host": str(self._last_pc_stats.get("host") or socket.gethostname())[:16],
+                    }, ensure_ascii=False).encode("utf-8")
+                    if self.companion_ip:
+                        self._companion_udp_sock.sendto(pkt, (self.companion_ip, 8895))
+                    else:
+                        for lip in get_lan_ips():
+                            parts = lip.split(".")
+                            if len(parts) == 4:
+                                with contextlib.suppress(Exception):
+                                    self._companion_udp_sock.sendto(pkt, (f"{parts[0]}.{parts[1]}.{parts[2]}.255", 8895))
+                        self._companion_udp_sock.sendto(pkt, ("255.255.255.255", 8895))
 
 
 # ============================================================================
@@ -1417,12 +1888,14 @@ class HttpServer:
                     return None
             except ValueError:
                 pass
-            # Only allow YouTube URLs when passing a full URL
+            # Allow YouTube and TikTok URLs when passing a full URL
             if not (
                 host == "youtu.be"
                 or host == "youtube.com"
                 or host.endswith(".youtube.com")
                 or host.endswith(".youtu.be")
+                or host == "tiktok.com"
+                or host.endswith(".tiktok.com")
             ):
                 return None
         elif re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", val):
@@ -1658,6 +2131,75 @@ class HttpServer:
         if path == "/api/radio" and method == "GET":
             return 200, {"stations": get_radio_stations()}
 
+        if path == "/api/tiktok":
+            if method == "GET":
+                return 200, self.hub._tiktok_snapshot()
+            if method == "POST":
+                act = str(data.get("action") or "").strip().lower()
+                if act == "add":
+                    raw = str(data.get("source") or "").strip()
+                    play_now = bool(data.get("play", True))
+                    ok, msg, _ = await self.hub.tiktok.add_source_async(raw)
+                    if not ok:
+                        return 400, {"error": msg}
+                    self.hub.notify_sse_json("tiktok", self.hub._tiktok_snapshot())
+                    if play_now and self.hub.tiktok.items:
+                        self.hub.in_tiktok_mode = True
+                        asyncio.create_task(self.hub._handle_esp_tiktok("open"))
+                    return 200, {"ok": True, "msg": msg, **self.hub._tiktok_snapshot()}
+                if act == "login_start":
+                    ok, msg = await self.hub.tiktok.start_login_qr()
+                    self.hub.notify_sse_json("tiktok", self.hub._tiktok_snapshot())
+                    return (200 if ok else 400), {"ok": ok, "msg": msg, "error": ("" if ok else msg), **self.hub._tiktok_snapshot()}
+                if act == "logout":
+                    ok, msg = await self.hub.tiktok.logout()
+                    await self.hub.tiktok.fetch_more(min_new=5, max_calls=2, quiet=True)
+                    self.hub.notify_sse_json("tiktok", self.hub._tiktok_snapshot())
+                    return 200, {"ok": ok, "msg": msg, **self.hub._tiktok_snapshot()}
+                if act == "set_feed_mode":
+                    mode = str(data.get("mode") or "server")
+                    self.hub.tiktok.set_feed_mode(mode)
+                    ok, msg = await self.hub.tiktok.fetch_more(min_new=5, max_calls=2)
+                    self.hub.notify_sse_json("tiktok", self.hub._tiktok_snapshot())
+                    return 200, {"ok": ok, "msg": msg, **self.hub._tiktok_snapshot()}
+                if act == "set_region":
+                    reg = str(data.get("region") or "VN")
+                    self.hub.tiktok.set_region(reg)
+                    ok, msg = await self.hub.tiktok.fetch_more(min_new=6, max_calls=3)
+                    self.hub.notify_sse_json("tiktok", self.hub._tiktok_snapshot())
+                    return 200, {"ok": ok, "msg": msg, **self.hub._tiktok_snapshot()}
+                if act == "refresh":
+                    await self.hub.tiktok.reset_session(clear_disk=True)
+                    ok, msg = await self.hub.tiktok.fetch_more(min_new=5, max_calls=3)
+                    self.hub.notify_sse_json("tiktok", self.hub._tiktok_snapshot())
+                    return 200, {"ok": ok, "msg": msg, **self.hub._tiktok_snapshot()}
+                if act == "fetch_more":
+                    ok, msg = await self.hub.tiktok.fetch_more(min_new=5, max_calls=3)
+                    self.hub.notify_sse_json("tiktok", self.hub._tiktok_snapshot())
+                    return 200, {"ok": ok, "msg": msg, **self.hub._tiktok_snapshot()}
+                if act == "play":
+                    idx = int(data.get("index", 0))
+                    item = self.hub.tiktok.set_index(idx)
+                    if not item:
+                        return 400, {"error": "Danh sách TikTok trống"}
+                    self.hub.in_tiktok_mode = True
+                    asyncio.create_task(self.hub._handle_esp_tiktok("open"))
+                    return 200, {"ok": True, **self.hub._tiktok_snapshot()}
+                if act in ("next", "prev", "open"):
+                    asyncio.create_task(self.hub._handle_esp_tiktok(act))
+                    return 200, {"ok": True, **self.hub._tiktok_snapshot()}
+                if act == "remove":
+                    idx = int(data.get("index", -1))
+                    self.hub.tiktok.remove_item(idx)
+                    self.hub.notify_sse_json("tiktok", self.hub._tiktok_snapshot())
+                    return 200, {"ok": True, **self.hub._tiktok_snapshot()}
+                if act == "remove_source":
+                    src = str(data.get("source") or "").strip()
+                    self.hub.tiktok.remove_source(src)
+                    self.hub.notify_sse_json("tiktok", self.hub._tiktok_snapshot())
+                    return 200, {"ok": True, **self.hub._tiktok_snapshot()}
+                return 400, {"error": "Lệnh TikTok không hợp lệ"}
+
         if path == "/api/favorites" and method == "GET":
             return 200, {"favorites": self.hub.storage.favorites}
 
@@ -1877,7 +2419,7 @@ async def main() -> None:
 
     loop = asyncio.get_running_loop()
     udp_transport, _ = await loop.create_datagram_endpoint(
-        lambda: UdpDiscoveryProtocol(args.tcp_port),
+        lambda: UdpDiscoveryProtocol(args.tcp_port, hub),
         local_addr=("0.0.0.0", args.udp_port),
         allow_broadcast=True,
     )
@@ -1886,6 +2428,7 @@ async def main() -> None:
 
     asyncio.create_task(hub.telemetry_broadcaster())
     asyncio.create_task(hub.pc_apps_watcher())
+    asyncio.create_task(hub.tiktok_auto_sync_watcher())
 
     lan_ips = get_lan_ips()
     pw_on = bool(hub.storage.settings.get("web_pass_on", True))
@@ -1911,6 +2454,7 @@ async def main() -> None:
             http_server.serve_forever(),
         )
     finally:
+        await asyncio.to_thread(hub.tiktok.close_gracefully_sync)
         udp_transport.close()
         if win_timer_enabled:
             with contextlib.suppress(Exception):

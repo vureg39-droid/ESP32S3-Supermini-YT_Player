@@ -6,8 +6,11 @@
 
 AVPlayer* AVPlayer::_instance = nullptr;
 
-static constexpr uint8_t OSD_TOP_H    = 34;
-static constexpr uint8_t OSD_BOTTOM_H = 46;
+static constexpr uint8_t OSD_TOP_H        = 30;
+static constexpr uint8_t OSD_BOTTOM_H     = 42;
+static constexpr uint8_t TK_OSD_TOP_H     = 24;
+static constexpr uint8_t TK_OSD_BOTTOM_H  = 30;
+static constexpr uint8_t VOL_OSD_TOP_H    = 24;
 
 bool AVPlayer::begin(LGFX_ST7789* tft) {
     _tft = tft;
@@ -63,9 +66,15 @@ bool AVPlayer::begin(LGFX_ST7789* tft) {
     }
     memset(_frameBuf, 0, TFT_WIDTH * TFT_HEIGHT * sizeof(uint16_t));
 
+    // Ping-pong Internal-SRAM DMA strip buffers (2 x 10 KB) + 36 KB zero-wait JPEG decode buffer
+    _dmaStripBuf[0] = (uint16_t*)heap_caps_malloc(TFT_WIDTH * 16 * sizeof(uint16_t), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    _dmaStripBuf[1] = (uint16_t*)heap_caps_malloc(TFT_WIDTH * 16 * sizeof(uint16_t), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    _jpegDecodeBuf  = (uint8_t*)heap_caps_malloc(VIDEO_MAX_FRAME_SZ, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+
     initI2S();
     _initialized = true;
-    Serial.printf("[AV] PSRAM buffers OK. Free PSRAM: %u bytes\n", ESP.getFreePsram());
+    Serial.printf("[AV] PSRAM buffers OK. Free PSRAM: %u B | Free SRAM: %u B\n",
+                  ESP.getFreePsram(), heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     return true;
 }
 
@@ -123,9 +132,14 @@ void AVPlayer::beginStream(const StreamMeta& meta) {
         portEXIT_CRITICAL(&_aMux);
     }
 
-    if (_frameBuf) {
+    int16_t newDispW = meta.portrait ? TFT_HEIGHT : TFT_WIDTH;
+    int16_t newDispH = meta.portrait ? TFT_WIDTH  : TFT_HEIGHT;
+    bool hwDimMatch = (_tft && _tft->width() == newDispW && _tft->height() == newDispH);
+    bool sameTkLayout = (_meta.isTikTok && meta.isTikTok && _meta.portrait == meta.portrait && _lastImgW > 0 && hwDimMatch);
+    if (!sameTkLayout && _frameBuf) {
         memset(_frameBuf, 0, TFT_WIDTH * TFT_HEIGHT * sizeof(uint16_t));
     }
+    _swipeInProgress = false;
 
     _meta = meta;
     _audioSamplesPlayed = 0;
@@ -143,17 +157,27 @@ void AVPlayer::beginStream(const StreamMeta& meta) {
     _seekTargetSec = -1;
     _lastOsdSec = 0xFFFFFFFFUL;
     _lastSoundMs = 0;
-    _needFullClear = true;
-    _needClearMargins = true;
+    _needFullClear = !sameTkLayout;
+    _needClearMargins = !sameTkLayout;
+    _volOsdVisible = false;
+    _volOsdDirty = false;
+    _osdVisible = false;
+    _osdDirty = false;
+    _pendingSlideInDir = meta.isTikTok ? meta.slideDir : 0;
     _playing = true;
 
-    triggerOSD(OSD_TIMEOUT_MS);
+    if (!meta.isTikTok) {
+        triggerOSD(OSD_TIMEOUT_MS);
+    }
 }
 
 void AVPlayer::endStream() {
     _playing = false;
     _paused = false;
     _osdVisible = false;
+    _osdDirty = false;
+    _volOsdVisible = false;
+    _volOsdDirty = false;
     _seekTargetSec = -1;
     _lastSoundMs = 0;
     _actualFps = 0.0f;
@@ -166,6 +190,13 @@ void AVPlayer::endStream() {
     while (_videoTaskBusy && (millis() - t0 < 200)) {
         delay(2);
     }
+
+    if (_hwScrolled && _tft) {
+        TftLockGuard lock;
+        _tft->setVerticalScrollStart(0);
+        _hwScrolled = false;
+    }
+    _swipeInProgress = false;
 
     portENTER_CRITICAL(&_vMux);
     _vHead = 0;
@@ -218,6 +249,75 @@ void AVPlayer::triggerOSD(uint32_t durationMs) {
     _osdVisible = true;
     _osdDirty = true;
     _osdExpireMs = millis() + durationMs;
+}
+
+void AVPlayer::triggerVolumeOSD(uint32_t durationMs) {
+    _volOsdVisible = true;
+    _volOsdDirty = true;
+    _volOsdExpireMs = millis() + durationMs;
+}
+
+void AVPlayer::prepareTikTokSwipe() {
+    endStream();
+}
+
+void AVPlayer::pushRectDma(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t* src, int16_t srcStride) {
+    if (!_tft || !src || w <= 0 || h <= 0) return;
+    if ((!_dmaStripBuf[0]) || w > TFT_WIDTH) {
+        if (w == srcStride) {
+            _tft->pushImage(x, y, w, h, (const lgfx::swap565_t*)src);
+        } else {
+            for (int16_t r = 0; r < h; ++r) {
+                _tft->pushImage(x, y + r, w, 1, (const lgfx::swap565_t*)(src + r * srcStride));
+            }
+        }
+        return;
+    }
+
+    if (_dmaStripBuf[1]) {
+        int bufIdx = 0;
+        bool dmaActive = false;
+        int16_t row = 0;
+        while (row < h) {
+            int16_t chunk = h - row;
+            if (chunk > 16) chunk = 16;
+            uint16_t* dst = _dmaStripBuf[bufIdx];
+            if (w == srcStride) {
+                memcpy(dst, src + row * srcStride, (size_t)w * (size_t)chunk * sizeof(uint16_t));
+            } else {
+                for (int16_t r = 0; r < chunk; ++r) {
+                    memcpy(dst + r * w, src + (row + r) * srcStride, (size_t)w * sizeof(uint16_t));
+                }
+            }
+            if (dmaActive) {
+                _tft->waitDMA();
+            }
+            _tft->pushImageDMA(x, y + row, w, chunk, (const lgfx::swap565_t*)dst);
+            dmaActive = true;
+            bufIdx ^= 1;
+            row += chunk;
+        }
+        if (dmaActive) {
+            _tft->waitDMA();
+        }
+        return;
+    }
+
+    int16_t row = 0;
+    while (row < h) {
+        int16_t chunk = h - row;
+        if (chunk > 16) chunk = 16;
+        uint16_t* dst = _dmaStripBuf[0];
+        if (w == srcStride) {
+            memcpy(dst, src + row * srcStride, (size_t)w * (size_t)chunk * sizeof(uint16_t));
+        } else {
+            for (int16_t r = 0; r < chunk; ++r) {
+                memcpy(dst + r * w, src + (row + r) * srcStride, (size_t)w * sizeof(uint16_t));
+            }
+        }
+        _tft->pushImage(x, y + row, w, chunk, (const lgfx::swap565_t*)dst);
+        row += chunk;
+    }
 }
 
 bool AVPlayer::pushVideoFrame(const uint8_t* data, uint32_t len, uint32_t ptsMs) {
@@ -295,6 +395,8 @@ void AVPlayer::clearTts() {
     _ttsHead = 0;
     _ttsTail = 0;
     _ttsCount = 0;
+    _ttsPrimed = false;
+    _ttsFirstPushMs = 0;
     portEXIT_CRITICAL(&_ttsMux);
 }
 
@@ -306,12 +408,14 @@ uint32_t AVPlayer::pushTtsPCM(const uint8_t* data, uint32_t len, bool clearFirst
     if (!_initialized || !_ttsRing || _ttsRingSize == 0 || !data || len == 0) return 0;
     if (clearFirst) clearTts();
 
+    uint32_t nowMs = millis();
     portENTER_CRITICAL(&_ttsMux);
     uint32_t freeSpace = _ttsRingSize - _ttsCount;
     uint32_t toWrite = (len <= freeSpace) ? len : freeSpace;
     toWrite &= ~1U;
 
     if (toWrite > 0) {
+        bool wasEmpty = (_ttsCount == 0);
         uint32_t firstChunk = _ttsRingSize - _ttsHead;
         if (firstChunk > toWrite) firstChunk = toWrite;
         memcpy(_ttsRing + _ttsHead, data, firstChunk);
@@ -320,6 +424,9 @@ uint32_t AVPlayer::pushTtsPCM(const uint8_t* data, uint32_t len, bool clearFirst
         }
         _ttsHead = (_ttsHead + toWrite) % _ttsRingSize;
         _ttsCount += toWrite;
+        if (wasEmpty) {
+            _ttsFirstPushMs = nowMs;
+        }
     }
     portEXIT_CRITICAL(&_ttsMux);
     return toWrite;
@@ -405,16 +512,23 @@ void AVPlayer::audioTaskLoop() {
             bassLp2 = 0.0f;
             _bassPulse = 0.0f;
         } else if (!_audioStarted) {
-            if (_aCount >= PREBUF_BYTES || (millis() - _streamBeginMs) > 850) {
-                _audioStarted = true;
-                _audioRebuffering = false;
-                needFadeIn = true;
-                musicReady = (_aCount >= MONO_BYTES);
-            } else {
+            if (_swipeInProgress) {
                 _bassPulse = 0.0f;
+            } else {
+                uint32_t prebufTarget = _meta.isTikTok ? 6144U : PREBUF_BYTES;
+                uint32_t prebufTimeoutMs = _meta.isTikTok ? 420UL : 850UL;
+                if (_aCount >= prebufTarget || (millis() - _streamBeginMs) > prebufTimeoutMs) {
+                    _audioStarted = true;
+                    _audioRebuffering = false;
+                    needFadeIn = true;
+                    musicReady = (_aCount >= MONO_BYTES);
+                } else {
+                    _bassPulse = 0.0f;
+                }
             }
         } else if (_audioRebuffering) {
-            if (_aCount >= REBUF_BYTES) {
+            uint32_t rebufTarget = _meta.isTikTok ? 4096U : REBUF_BYTES;
+            if (_aCount >= rebufTarget) {
                 _audioRebuffering = false;
                 needFadeIn = true;
                 musicReady = (_aCount >= MONO_BYTES);
@@ -430,7 +544,22 @@ void AVPlayer::audioTaskLoop() {
             musicReady = true;
         }
 
-        uint32_t ttsGot = (_ttsCount > 0 && _ttsRing) ? popTtsPCM((uint8_t*)ttsBuf, MONO_BYTES) : 0;
+        constexpr uint32_t TTS_PREBUF_BYTES = 12288; // ~278 ms at 22050 Hz 16-bit mono
+        bool ttsCanPlay = false;
+        if (_ttsRing && _ttsCount > 0) {
+            if (!_ttsPrimed) {
+                if (_ttsCount >= TTS_PREBUF_BYTES || (millis() - _ttsFirstPushMs >= 220UL)) {
+                    _ttsPrimed = true;
+                }
+            }
+            ttsCanPlay = _ttsPrimed;
+        } else {
+            _ttsPrimed = false;
+        }
+        uint32_t ttsGot = ttsCanPlay ? popTtsPCM((uint8_t*)ttsBuf, MONO_BYTES) : 0;
+        if (ttsGot > 0 && _ttsCount == 0) {
+            _ttsPrimed = false;
+        }
         uint32_t ttsSamples = ttsGot / 2;
 
         if (!musicReady && ttsSamples == 0) {
@@ -563,21 +692,34 @@ int AVPlayer::jpegDrawCallback(JPEGDRAW* pDraw) {
     AVPlayer* self = _instance;
     if (!self || !self->_frameBuf || !self->_playing) return 0;
 
+    int16_t dispW = self->_meta.portrait ? TFT_HEIGHT : TFT_WIDTH;
+    int16_t dispH = self->_meta.portrait ? TFT_WIDTH  : TFT_HEIGHT;
     int16_t dstX = self->_frameOffsetX + pDraw->x;
     int16_t dstY = self->_frameOffsetY + pDraw->y;
     int16_t w = pDraw->iWidth;
     int16_t h = pDraw->iHeight;
+    int16_t srcOffX = 0;
+    int16_t srcOffY = 0;
     const uint16_t* src = pDraw->pPixels;
 
-    if (dstX >= TFT_WIDTH || dstY >= TFT_HEIGHT) return 1;
-    if (dstX + w > TFT_WIDTH) w = TFT_WIDTH - dstX;
-    if (dstY + h > TFT_HEIGHT) h = TFT_HEIGHT - dstY;
+    if (dstX < 0) { srcOffX = -dstX; w -= srcOffX; dstX = 0; }
+    if (dstY < 0) { srcOffY = -dstY; h -= srcOffY; dstY = 0; }
+    if (dstX >= dispW || dstY >= dispH || w <= 0 || h <= 0) return 1;
+    if (dstX + w > dispW) w = dispW - dstX;
+    if (dstY + h > dispH) h = dispH - dstY;
     if (w <= 0 || h <= 0) return 1;
 
-    for (int16_t row = 0; row < h; ++row) {
-        int16_t y = dstY + row;
-        if (y >= 0 && y < TFT_HEIGHT) {
-            memcpy(self->_frameBuf + y * TFT_WIDTH + dstX, src + row * pDraw->iWidth, w * sizeof(uint16_t));
+    const int16_t srcStride = pDraw->iWidth;
+    uint16_t* dstPtr = self->_frameBuf + dstY * dispW + dstX;
+    const uint16_t* srcPtr = src + srcOffY * srcStride + srcOffX;
+    const size_t rowBytes = (size_t)w * sizeof(uint16_t);
+    if (w == dispW && srcStride == dispW && dstX == 0 && srcOffX == 0) {
+        memcpy(dstPtr, srcPtr, (size_t)h * rowBytes);
+    } else {
+        for (int16_t row = 0; row < h; ++row) {
+            memcpy(dstPtr, srcPtr, rowBytes);
+            dstPtr += dispW;
+            srcPtr += srcStride;
         }
     }
     return 1;
@@ -596,10 +738,6 @@ void AVPlayer::videoTaskLoop() {
 
         _videoTaskBusy = true;
 
-        if (!frameCopy) {
-            vTaskDelay(pdMS_TO_TICKS(50));
-            continue;
-        }
         if (_needFullClear && _tft) {
             _needFullClear = false;
             TftLockGuard lock;
@@ -612,6 +750,29 @@ void AVPlayer::videoTaskLoop() {
         if (_osdVisible && (int32_t)(millis() - _osdExpireMs) >= 0) {
             _osdVisible = false;
             _needClearMargins = true;
+            if (_paused && _tft) {
+                int16_t dispW = _meta.portrait ? TFT_HEIGHT : TFT_WIDTH;
+                int16_t dispH = _meta.portrait ? TFT_WIDTH : TFT_HEIGHT;
+                TftLockGuard lock;
+                if (_tft->width() == dispW && _tft->height() == dispH) {
+                    _tft->startWrite();
+                    pushRectDma(0, 0, dispW, dispH, _frameBuf, dispW);
+                    _tft->endWrite();
+                }
+            }
+        }
+        if (_volOsdVisible && (int32_t)(millis() - _volOsdExpireMs) >= 0) {
+            _volOsdVisible = false;
+            if (_paused && !_osdVisible && _tft) {
+                int16_t dispW = _meta.portrait ? TFT_HEIGHT : TFT_WIDTH;
+                int16_t dispH = _meta.portrait ? TFT_WIDTH : TFT_HEIGHT;
+                TftLockGuard lock;
+                if (_tft->width() == dispW && _tft->height() == dispH) {
+                    _tft->startWrite();
+                    pushRectDma(0, 0, dispW, VOL_OSD_TOP_H, _frameBuf, dispW);
+                    _tft->endWrite();
+                }
+            }
         }
 
         if (_osdVisible) {
@@ -622,22 +783,24 @@ void AVPlayer::videoTaskLoop() {
             }
         }
 
-        if (_osdVisible && _osdDirty && _osdDrawCb && _tft && _playing) {
+        if (((_osdVisible && _osdDirty) || (_volOsdVisible && _volOsdDirty)) && _osdDrawCb && _tft && _playing) {
             _osdDirty = false;
+            _volOsdDirty = false;
             TftLockGuard lock;
             _osdDrawCb(_tft, this);
         }
 
-            if (_paused && !_osdDirty) {
-                _videoTaskBusy = false;
-                vTaskDelay(pdMS_TO_TICKS(25));
-                continue;
-            }
-            if (!_audioStarted) {
-                _videoTaskBusy = false;
-                vTaskDelay(pdMS_TO_TICKS(10));
-                continue;
-            }
+        if (_paused && !_osdDirty && !_volOsdDirty) {
+            _videoTaskBusy = false;
+            vTaskDelay(pdMS_TO_TICKS(25));
+            continue;
+        }
+        bool tkPendingSwipe = (_meta.isTikTok && _pendingSlideInDir != 0);
+        if (!_audioStarted && !tkPendingSwipe) {
+            _videoTaskBusy = false;
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
 
         uint32_t len = 0;
         uint32_t ptsMs = 0;
@@ -666,8 +829,8 @@ void AVPlayer::videoTaskLoop() {
         _lastSyncOffsetMs = diff;
 
         // Relieve ring pressure if buffer fills near capacity (prevents 0.2 FPS stalls)
-        bool highPressure = (_vCount >= (VIDEO_RING_SLOTS - 5));
-        if (!highPressure && diff > 14) {
+        bool highPressure = (_vCount >= (VIDEO_RING_SLOTS - 4));
+        if (!tkPendingSwipe && !highPressure && diff > 14) {
             _videoTaskBusy = false;
             uint32_t waitMs = (diff > 30) ? 20 : (uint32_t)(diff - 4);
             vTaskDelay(pdMS_TO_TICKS(waitMs));
@@ -706,11 +869,19 @@ void AVPlayer::videoTaskLoop() {
             continue;
         }
 
-        if (_jpeg.openRAM(frameCopy, len, jpegDrawCallback)) {
+        uint8_t* decodeSrc = frameCopy;
+        if (_jpegDecodeBuf && len <= VIDEO_MAX_FRAME_SZ) {
+            memcpy(_jpegDecodeBuf, frameCopy, len);
+            decodeSrc = _jpegDecodeBuf;
+        }
+
+        if (_jpeg.openRAM(decodeSrc, len, jpegDrawCallback)) {
+            int16_t dispW = _meta.portrait ? TFT_HEIGHT : TFT_WIDTH;
+            int16_t dispH = _meta.portrait ? TFT_WIDTH  : TFT_HEIGHT;
             int imgW = _jpeg.getWidth();
             int imgH = _jpeg.getHeight();
-            _frameOffsetX = (TFT_WIDTH  - imgW) / 2;
-            _frameOffsetY = (TFT_HEIGHT - imgH) / 2;
+            _frameOffsetX = (dispW - imgW) / 2;
+            _frameOffsetY = (dispH - imgH) / 2;
 
             if (_needClearMargins || imgW != _lastImgW || imgH != _lastImgH) {
                 _needClearMargins = false;
@@ -724,15 +895,140 @@ void AVPlayer::videoTaskLoop() {
             _jpeg.close();
 
             // Single continuous SPI DMA burst for the active video rectangle
-            int yStart = _osdVisible ? OSD_TOP_H : 0;
-            int yEnd   = _osdVisible ? (TFT_HEIGHT - OSD_BOTTOM_H) : TFT_HEIGHT;
+            int yStart = 0;
+            int yEnd   = dispH;
+            if (_osdVisible) {
+                yStart = _meta.portrait ? TK_OSD_TOP_H : OSD_TOP_H;
+                yEnd   = dispH - (_meta.portrait ? TK_OSD_BOTTOM_H : OSD_BOTTOM_H);
+            } else if (_volOsdVisible) {
+                yStart = VOL_OSD_TOP_H;
+            }
             int yH     = yEnd - yStart;
             if (yH > 0 && _playing && _tft) {
-                TftLockGuard lock;
-                _tft->startWrite();
-                _tft->pushImage(0, yStart, TFT_WIDTH, yH,
-                                (const lgfx::swap565_t*)(_frameBuf + yStart * TFT_WIDTH));
-                _tft->endWrite();
+                bool pushedFull = false;
+                if (_pendingSlideInDir != 0 && _meta.isTikTok) {
+                    int8_t sdir = _pendingSlideInDir;
+                    _pendingSlideInDir = 0;
+                    _swipeInProgress = true;
+                    uint8_t rot = _tft->getRotation() & 3;
+                    bool canHwScroll = (_meta.portrait && dispW == 240 && dispH == 320 &&
+                                        yStart == 0 && yH == 320 && (rot == 0 || rot == 2));
+                    if (canHwScroll) {
+                        bool initOk = false;
+                        {
+                            TftLockGuard lock;
+                            initOk = (_playing && _tft->width() == 240 && _tft->height() == 320);
+                            if (initOk) {
+                                _tft->setVerticalScrollArea(0, 320, 0);
+                                _tft->setVerticalScrollStart(0);
+                                _hwScrolled = false;
+                            }
+                        }
+                        if (initOk) {
+                            constexpr float kDurMs = 135.0f;
+                            uint32_t animT0 = millis() - 8;
+                            TickType_t lastWake = xTaskGetTickCount();
+                            int16_t prevOff = 0;
+                            while (_playing) {
+                                float t = (float)(millis() - animT0) / kDurMs;
+                                if (t > 1.0f) t = 1.0f;
+                                float u = 1.0f - t;
+                                float e = 1.0f - u * u * u;
+                                int16_t off = (int16_t)roundf(320.0f * e);
+                                if (off <= prevOff && t < 1.0f) {
+                                    vTaskDelayUntil(&lastWake, pdMS_TO_TICKS(8));
+                                    continue;
+                                }
+                                bool dimOk = false;
+                                {
+                                    TftLockGuard lock;
+                                    dimOk = (_playing && _tft->width() == 240 && _tft->height() == 320);
+                                    if (dimOk) {
+                                        int16_t delta = off - prevOff;
+                                        _tft->startWrite();
+                                        if (delta > 0) {
+                                            if (sdir > 0) {
+                                                pushRectDma(0, prevOff, 240, delta,
+                                                            _frameBuf + prevOff * 240, 240);
+                                            } else {
+                                                int16_t dstY = 320 - off;
+                                                pushRectDma(0, dstY, 240, delta,
+                                                            _frameBuf + dstY * 240, 240);
+                                            }
+                                        }
+                                        uint16_t vsp = 0;
+                                        if (sdir > 0) {
+                                            vsp = (rot == 2) ? (uint16_t)((320 - off) % 320) : (uint16_t)(off % 320);
+                                        } else {
+                                            vsp = (rot == 2) ? (uint16_t)(off % 320) : (uint16_t)((320 - off) % 320);
+                                        }
+                                        _tft->setVerticalScrollStart(vsp);
+                                        _tft->endWrite();
+                                        _hwScrolled = (off < 320);
+                                        if (off >= 320) pushedFull = true;
+                                    }
+                                }
+                                if (!dimOk) break;
+                                prevOff = off;
+                                if (t >= 1.0f || off >= 320) break;
+                                vTaskDelayUntil(&lastWake, pdMS_TO_TICKS(8));
+                            }
+                            if (_hwScrolled) {
+                                TftLockGuard lock;
+                                _tft->setVerticalScrollStart(0);
+                                _hwScrolled = false;
+                            }
+                        }
+                    } else {
+                        constexpr float kDurMs = 110.0f;
+                        uint32_t animT0 = millis() - 10;
+                        int16_t prevOff = 0;
+                        while (_playing) {
+                            float t = (float)(millis() - animT0) / kDurMs;
+                            if (t > 1.0f) t = 1.0f;
+                            float u = 1.0f - t;
+                            float e = 1.0f - u * u * u;
+                            int16_t off = (int16_t)roundf((float)yH * e);
+                            if (off <= prevOff && t < 1.0f) {
+                                vTaskDelay(pdMS_TO_TICKS(10));
+                                continue;
+                            }
+                            bool dimOk = false;
+                            {
+                                TftLockGuard lock;
+                                dimOk = (_playing && _tft->width() == dispW && _tft->height() == dispH);
+                                if (dimOk) {
+                                    int16_t delta = off - prevOff;
+                                    _tft->startWrite();
+                                    if (delta > 0) {
+                                        if (sdir > 0) {
+                                            int16_t dstY = yStart + yH - off;
+                                            pushRectDma(0, dstY, dispW, delta, _frameBuf + dstY * dispW, dispW);
+                                        } else {
+                                            int16_t dstY = yStart + prevOff;
+                                            pushRectDma(0, dstY, dispW, delta, _frameBuf + dstY * dispW, dispW);
+                                        }
+                                    }
+                                    _tft->endWrite();
+                                    if (off >= yH) pushedFull = true;
+                                }
+                            }
+                            if (!dimOk) break;
+                            prevOff = off;
+                            if (t >= 1.0f || off >= yH) break;
+                            vTaskDelay(pdMS_TO_TICKS(10));
+                        }
+                    }
+                    _swipeInProgress = false;
+                }
+                if (!pushedFull && _playing) {
+                    TftLockGuard lock;
+                    if (_playing && _tft->width() == dispW && _tft->height() == dispH) {
+                        _tft->startWrite();
+                        pushRectDma(0, yStart, dispW, yH, _frameBuf + yStart * dispW, dispW);
+                        _tft->endWrite();
+                    }
+                }
             }
 
             _fpsFrameCount++;

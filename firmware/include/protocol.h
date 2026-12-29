@@ -25,6 +25,7 @@ enum PacketType : uint8_t {
     PKT_PC_ACTION_RESP = 0x12,
     PKT_PC_QUICK_DATA = 0x13,
     PKT_TTS_PCM       = 0x14,
+    PKT_TIKTOK_DATA   = 0x15,
 
     // ESP32 -> Server
     PKT_HELLO         = 0x80,
@@ -48,7 +49,8 @@ enum PacketType : uint8_t {
     PKT_PC_APP_EXEC   = 0x92,
     PKT_PC_QUICK_CMD  = 0x93,
     PKT_PC_QUICK_REQ  = 0x94,
-    PKT_TTS_REQ       = 0x95
+    PKT_TTS_REQ       = 0x95,
+    PKT_TIKTOK_REQ    = 0x96
 };
 
 #pragma pack(push, 1)

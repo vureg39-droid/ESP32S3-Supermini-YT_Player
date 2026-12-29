@@ -23,6 +23,9 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "norm": True,            # dynaudnorm loudness leveling
     "sponsor_block": True,   # skip sponsor segments automatically
     "city": "Tự động",       # weather city ("Tự động" or preset name)
+    "tiktok_rotation": 0,    # 0 or 2 (portrait 0 deg / 180 deg)
+    "tiktok_auto_next": True, # auto-advance to next TikTok clip when finished
+    "tiktok_browser": "none", # "none" | "edge" | "chrome" | "firefox" | "brave"
     "web_pass_on": True,     # require password/PIN for Web Dashboard
     "web_password": "1510",  # displayed on ESP32 hardware TFT only (never sent in HTTP JSON)
     "web_pass_salt": "",     # per-install random salt for PBKDF2-HMAC-SHA256
@@ -137,6 +140,10 @@ class Storage:
         self.settings["sponsor_block"] = bool(self.settings.get("sponsor_block", True))
         city = str(self.settings.get("city") or "Tự động").strip()
         self.settings["city"] = city or "Tự động"
+        self.settings["tiktok_rotation"] = int(self.settings.get("tiktok_rotation", 0)) & 3
+        self.settings["tiktok_auto_next"] = bool(self.settings.get("tiktok_auto_next", True))
+        tk_br = str(self.settings.get("tiktok_browser") or "none").strip().lower()
+        self.settings["tiktok_browser"] = tk_br if tk_br in ("none", "edge", "chrome", "firefox", "brave") else "none"
         self.settings["web_pass_on"] = bool(self.settings.get("web_pass_on", True))
         pw = str(self.settings.get("web_password") or "").strip()
         if len(pw) < 4 or len(pw) > 24:

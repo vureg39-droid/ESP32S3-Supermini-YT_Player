@@ -16,6 +16,11 @@ struct StreamMeta {
     bool     audioOnly;
     bool     isLive;
     bool     isFav;
+    bool     portrait;
+    bool     isTikTok;
+    uint16_t tkIdx;
+    uint16_t tkTotal;
+    int8_t   slideDir;
 };
 
 class AVPlayer {
@@ -31,6 +36,8 @@ public:
     bool isPaused()  const { return _paused; }
     bool isAudioOnly() const { return _meta.audioOnly; }
     bool isLive() const { return _meta.isLive; }
+    bool isPortrait() const { return _meta.portrait; }
+    bool isTikTok() const { return _meta.isTikTok; }
     bool isAudioOutputActive() const;
     void setPaused(bool paused);
     void setMetaFav(bool fav) { _meta.isFav = fav; }
@@ -47,7 +54,12 @@ public:
     void setVolume(uint8_t vol);
     uint8_t getVolume() const { return _volume; }
     void triggerOSD(uint32_t durationMs = OSD_TIMEOUT_MS);
-    bool isOSDVisible() const { return _osdVisible; }
+    void triggerVolumeOSD(uint32_t durationMs = 1600);
+    void prepareTikTokSwipe();
+    bool isSwiping() const { return _swipeInProgress; }
+    bool isOSDVisible() const { return _osdVisible || _volOsdVisible; }
+    bool isFullOSDVisible() const { return _osdVisible; }
+    bool isVolumeOSDVisible() const { return _volOsdVisible; }
     void setSeekTargetSec(int32_t targetSec);
     int32_t getSeekTargetSec() const { return _seekTargetSec; }
 
@@ -99,10 +111,16 @@ private:
     volatile uint32_t _ttsHead = 0;
     volatile uint32_t _ttsTail = 0;
     volatile uint32_t _ttsCount = 0;
+    volatile bool     _ttsPrimed = false;
+    volatile uint32_t _ttsFirstPushMs = 0;
     portMUX_TYPE _ttsMux = portMUX_INITIALIZER_UNLOCKED;
 
-    // PSRAM RGB565 Framebuffer for single-burst SPI DMA push
-    uint16_t*    _frameBuf = nullptr;
+    // PSRAM RGB565 Framebuffer + Internal-SRAM ping-pong GDMA & zero-wait JPEG buffer
+    uint16_t*     _frameBuf = nullptr;
+    uint16_t*     _dmaStripBuf[2] = {nullptr, nullptr};
+    uint8_t*      _jpegDecodeBuf = nullptr;
+    volatile bool _swipeInProgress = false;
+    volatile bool _hwScrolled = false;
 
     // Playback state
     volatile bool     _playing = false;
@@ -120,8 +138,12 @@ private:
     // OSD overlay state
     volatile bool     _osdVisible = false;
     volatile bool     _osdDirty = false;
+    volatile bool     _volOsdVisible = false;
+    volatile bool     _volOsdDirty = false;
     volatile bool     _needClearMargins = false;
     volatile uint32_t _osdExpireMs = 0;
+    volatile uint32_t _volOsdExpireMs = 0;
+    volatile int8_t   _pendingSlideInDir = 0;
     volatile uint32_t _lastSoundMs = 0;
     volatile float    _bassPulse = 0.0f;
     uint32_t          _lastOsdSec = 0xFFFFFFFFUL;
@@ -154,6 +176,7 @@ private:
     void videoTaskLoop();
 
     void initI2S();
+    void pushRectDma(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t* src, int16_t srcStride);
     uint32_t popAudioPCM(uint8_t* dst, uint32_t maxBytes);
     uint32_t popTtsPCM(uint8_t* dst, uint32_t maxBytes);
 

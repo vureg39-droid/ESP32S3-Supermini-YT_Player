@@ -27,6 +27,7 @@ enum class Screen : uint8_t {
     SETTINGS,
     LILY_SCAN,
     LILY_VIEW,
+    TIKTOK_WAIT,
     LOADING,
     PLAYER
 };
@@ -112,10 +113,13 @@ struct AppSettings {
     uint8_t brightness = 220;
     uint8_t volume = 75;
     uint8_t rotation = 3;
+    uint8_t tiktokRotation = 0; // 0..3 (0, 90, 180, 270 deg)
     uint8_t vcom = LGFX_ST7789::DEFAULT_VCOM;
     String  city = "Tự động";
     bool    webPassOn = true;
     String  webPassword = "1510";
+    bool    nightMode = true;
+    uint8_t sleepTimerMin = 0; // 0 | 15 | 30 | 60
     int     favCount = 0;
     int     histCount = 0;
 };
@@ -144,13 +148,20 @@ public:
     bool isLocalVolumeRecent(uint32_t windowMs = 900UL) const {
         return (_lilyVolChangedMs != 0) && ((millis() - _lilyVolChangedMs) < windowMs);
     }
+    bool isLocalTkRotRecent(uint32_t windowMs = 1200UL) const {
+        return (_tkRotChangedMs != 0) && ((millis() - _tkRotChangedMs) < windowMs);
+    }
     void setInitialVcom(uint8_t vcom) { _cfg.vcom = vcom; }
-    void initHardwareSettings(uint8_t vol, uint8_t br, uint8_t rot, uint8_t vcom) {
+    void initHardwareSettings(uint8_t vol, uint8_t br, uint8_t rot, uint8_t vcom, uint8_t tkRot = 0, bool nightMode = true) {
         _cfg.volume = vol;
         _cfg.brightness = br;
         _cfg.rotation = rot;
         _cfg.vcom = vcom;
+        _cfg.tiktokRotation = (uint8_t)(tkRot & 3);
+        _cfg.nightMode = nightMode;
     }
+    bool isNightHourActive() const;
+    bool isPanelSleeping() const { return _panelSleeping; }
     void showToast(const String& msg, uint32_t durationMs = 1500);
 
     void showKeyboard();
@@ -168,6 +179,8 @@ public:
     void onPcActionResult(bool ok, const String& msg, const String& id, bool running);
     void showPcShortcuts();
     void showSettings();
+    void showTikTok();
+    void onTikTokStatus(bool ok, const String& status);
     void showLilyScan();
     void showLilyView();
     void showLoading(const String& message, Screen returnScreen);
@@ -356,6 +369,7 @@ private:
     int     _setScroll = 0;
 
     int       _gameSel = 0;
+    int       _gameScroll = 0;
     MiniGames _games;
 
     // PC Apps & Quick Shortcuts state
@@ -383,6 +397,7 @@ private:
         EXAMPLE_SLIDE
     };
 
+    bool      _lilyModePicker = true;
     int       _lilyScanSel = 0;
     int       _lilyScanScroll = 0;
     size_t    _lilyScanLastCnt = 0;
@@ -435,6 +450,24 @@ private:
     bool      _lilyVolDirty = false;
     uint32_t  _lilyVolChangedMs = 0;
 
+    // TikTok portrait & 2xOK 180-deg flip state
+    bool      _inPortrait = false;
+    bool      _tkOkPending = false;
+    uint32_t  _tkOkPendingMs = 0;
+    uint32_t  _tkRotChangedMs = 0;
+    String    _tkLastTitle;
+    String    _tkLastSub;
+
+    // Sleep Timer & Night Mode panel state
+    uint32_t  _sleepExpireMs = 0;
+    uint8_t   _sleepStartVol = 75;
+    uint32_t  _lastSleepFadeMs = 0;
+    bool      _panelSleeping = false;
+
+    void setPortraitMode(bool enable);
+    void flipTikTokRotation();
+    void drawTikTokStatusScreen(const char* title, const char* sub);
+
     static void staticPresentBridge();
     static DisplayUI* s_uiInst;
 
@@ -452,6 +485,7 @@ private:
     void drawScrollbar(int y0, int trackH, int first, int vis, int total);
     void drawScrollbarFloat(int y0, int trackH, float first, int vis, int total);
     void drawGridIcon(const char* kind, int cx, int cy, uint16_t col);
+    void drawHomeTileIcon(const char* kind, int cx, int cy, bool sel);
 
     void drawHomeGrid(int onlyIdx = -1);
 

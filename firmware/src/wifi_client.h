@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
+#include <freertos/semphr.h>
 #include "config.h"
 #include "protocol.h"
 #include "av_player.h"
@@ -38,9 +39,14 @@ public:
 
     NetStatus getStatus() const { return _status; }
     bool isConnected() const { return _status == NetStatus::CONNECTED; }
+    bool hasCompanion() const;
+    String getCompanionIp() const;
+    bool ensureCompanionIp();
+    bool rediscoverCompanion();
     int8_t getRssi() const { return (WiFi.status() == WL_CONNECTED) ? (int8_t)WiFi.RSSI() : -100; }
     float getRxKbps() const { return _rxKbps; }
     String getServerIp() const { return _serverIp; }
+    void pokeServerDiscovery() { _lastServerDiscMs = 0; _serverDiscIntervalMs = 4000UL; }
 
     bool sendPacket(uint8_t type, const void* data, uint32_t len, uint32_t ptsMs = 0);
     bool sendSearch(const String& query);
@@ -59,6 +65,7 @@ public:
     bool sendPcQuickCmd(const char* cmd);
     bool sendSettingUpdate(const String& jsonPatch);
     bool sendTtsRequest(const String& text, const char* lang = "zh-CN");
+    bool sendTikTokAction(const char* action);
     bool sendStop();
     bool sendVolume(uint8_t vol);
     bool sendSeek(uint32_t targetSec);
@@ -68,7 +75,7 @@ public:
     bool popThumb(ThumbPacket& outThumb);
 
 private:
-    static constexpr int UDP_FRAME_SLOTS = 4;
+    static constexpr int UDP_FRAME_SLOTS = 6;
 
     struct UdpFrameSlot {
         uint8_t* buf;
@@ -108,6 +115,24 @@ private:
     uint32_t      _rxWindowStartMs = 0;
     volatile float _rxKbps = 0.0f;
 
+    // Parallel N16R8 Companion Offline Fallback (only used when PC Server is offline)
+    SemaphoreHandle_t _compMtx = nullptr;
+    String        _companionIp;
+    uint8_t       _compFailCount = 0;
+    uint8_t       _wifiFailCount = 0;
+    uint32_t      _lastCompanionProbeMs = 0;
+    uint32_t      _lastServerDiscMs = 0;
+    uint32_t      _serverDiscIntervalMs = 4000UL;
+    volatile bool _needOfflineWeather = false;
+    volatile bool _needOfflineRadio = false;
+    volatile bool _needOfflineTts = false;
+    String        _offlineTtsLang;
+    String        _offlineTtsText;
+    volatile bool _needOfflineAudio = false;
+    volatile bool _stopOfflineAudio = false;
+    String        _offlineAudioFile;
+    String        _offlineAudioTitle;
+
     UdpFrameSlot  _udpSlots[UDP_FRAME_SLOTS]{};
 
     static void taskEntry(void* arg);
@@ -115,6 +140,8 @@ private:
 
     void ensureWifi();
     bool discoverServer();
+    bool discoverCompanion();
+    void serviceOfflineCompanion();
     bool connectTcp();
     bool initUdpVideoSocket();
     void resetTcpParser();

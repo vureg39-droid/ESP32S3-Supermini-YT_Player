@@ -2,6 +2,12 @@
 #include "config.h"
 #include <Arduino.h>
 
+static volatile uint8_t s_heldMask = 0;
+
+uint8_t Buttons::heldMask() {
+    return s_heldMask;
+}
+
 void Buttons::begin() {
     const uint8_t pins[6]    = {BTN_UP_PIN, BTN_DOWN_PIN, BTN_LEFT_PIN, BTN_RIGHT_PIN, BTN_OK_PIN, BTN_BACK_PIN};
     const BtnEvent events[6] = {BtnEvent::UP, BtnEvent::DOWN, BtnEvent::LEFT, BtnEvent::RIGHT, BtnEvent::OK, BtnEvent::BACK};
@@ -92,6 +98,12 @@ void Buttons::scanLoop() {
                 }
             }
         }
+
+        uint8_t mask = 0;
+        for (int i = 0; i < 6; ++i) {
+            if (_btns[i].pressed) mask |= (uint8_t)(1u << i);
+        }
+        s_heldMask = mask;
 
         if (_tick) _tick();
         vTaskDelay(period);

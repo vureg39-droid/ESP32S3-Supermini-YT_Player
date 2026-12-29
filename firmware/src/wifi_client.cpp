@@ -1,17 +1,38 @@
 #include "wifi_client.h"
 #include <ArduinoJson.h>
+#include <ESPmDNS.h>
+#include <HTTPClient.h>
 #include <Preferences.h>
 #include <esp_wifi.h>
 #include <esp_heap_caps.h>
 #include <lwip/sockets.h>
 #include <errno.h>
 
+static String urlEncodeUtf8(const String& s) {
+    static const char* hex = "0123456789ABCDEF";
+    String out;
+    out.reserve(s.length() * 3);
+    for (size_t i = 0; i < s.length(); ++i) {
+        uint8_t c = (uint8_t)s[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+            out += (char)c;
+        } else {
+            out += '%';
+            out += hex[(c >> 4) & 0x0F];
+            out += hex[c & 0x0F];
+        }
+    }
+    return out;
+}
+
 bool WifiStreamClient::begin(AVPlayer* player) {
     _player = player;
+    _compMtx     = xSemaphoreCreateMutex();
     _evtQueue    = xQueueCreate(24, sizeof(NetEvent*));
     _thumbQueue  = xQueueCreate(20, sizeof(ThumbPacket*));
     _txQueue     = xQueueCreate(24, sizeof(TxItem*));
-    if (!_evtQueue || !_thumbQueue || !_txQueue) return false;
+    if (!_compMtx || !_evtQueue || !_thumbQueue || !_txQueue) return false;
     _rxBuf = (uint8_t*)heap_caps_malloc(65536, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!_rxBuf) _rxBuf = (uint8_t*)malloc(65536);
     _sockBuf   = (uint8_t*)malloc(16384);
@@ -28,6 +49,7 @@ bool WifiStreamClient::begin(AVPlayer* player) {
     Preferences prefs;
     prefs.begin("ytplayer", true);
     String cachedIp = prefs.getString("srv_ip", "");
+    _companionIp = prefs.getString("comp_ip", "");
     prefs.end();
 
     // Prefer last discovered/configured PC IP first, then fallback to default SERVER_HOST
@@ -82,7 +104,10 @@ void WifiStreamClient::resetTcpParser() {
 }
 
 void WifiStreamClient::ensureWifi() {
-    if (WiFi.status() == WL_CONNECTED) return;
+    if (WiFi.status() == WL_CONNECTED) {
+        _wifiFailCount = 0;
+        return;
+    }
 
     _status = NetStatus::WIFI_CONNECTING;
     if (_tcp.connected()) _tcp.stop();
@@ -93,8 +118,13 @@ void WifiStreamClient::ensureWifi() {
     uint32_t now = millis();
     if (now - lastRetryMs > 4000) {
         lastRetryMs = now;
+        _wifiFailCount++;
         WiFi.disconnect(false);
-        WiFi.begin(); // Reconnect using WiFiManager NVS credentials
+        if ((_wifiFailCount % 4) == 0) {
+            WiFi.begin("N16R8-Direct", "12345678");
+        } else {
+            WiFi.begin(); // Reconnect using WiFiManager NVS credentials
+        }
     }
     vTaskDelay(pdMS_TO_TICKS(100));
 }
@@ -125,11 +155,7 @@ bool WifiStreamClient::initUdpVideoSocket() {
 }
 
 bool WifiStreamClient::discoverServer() {
-    if (_serverIp.length() > 0) {
-        if (connectTcp()) return true;
-        _serverIp = "";
-    }
-
+    // Broadcast UDP discovery to find PC Server on LAN
     _udp.begin(SERVER_UDP_PORT + 1);
     IPAddress bcast(255, 255, 255, 255);
     _udp.beginPacket(bcast, SERVER_UDP_PORT);
@@ -148,29 +174,51 @@ bool WifiStreamClient::discoverServer() {
     _udp.print("ESPYT_DISCOVER");
     _udp.endPacket();
 
+    bool foundPc = false;
+    String pcIp;
+    uint16_t pcPort = SERVER_TCP_PORT;
+
+    uint32_t waitMs = (_serverIp.length() > 0) ? 260UL : 450UL;
     uint32_t waitStart = millis();
-    while (millis() - waitStart < 450) {
+    while (millis() - waitStart < waitMs) {
         int pktLen = _udp.parsePacket();
         if (pktLen > 0) {
             char buf[64]{};
             int n = _udp.read(buf, sizeof(buf) - 1);
             buf[n] = '\0';
             if (strncmp(buf, "ESPYT_SERVER:", 13) == 0) {
-                _serverIp = _udp.remoteIP().toString();
-                _serverPort = (uint16_t)atoi(buf + 13);
-                _udp.stop();
-
-                Preferences prefs;
-                prefs.begin("ytplayer", false);
-                prefs.putString("srv_ip", _serverIp);
-                prefs.end();
-
-                return connectTcp();
+                foundPc = true;
+                pcIp = _udp.remoteIP().toString();
+                pcPort = (uint16_t)atoi(buf + 13);
+                break;
             }
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
     _udp.stop();
+
+    if (foundPc) {
+        _serverIp = pcIp;
+        _serverPort = pcPort;
+        Preferences prefs;
+        prefs.begin("ytplayer", false);
+        prefs.putString("srv_ip", _serverIp);
+        prefs.end();
+        if (connectTcp()) return true;
+    }
+
+    // Fallback to cached PC Server IP if UDP broadcast was missed
+    Preferences prefs;
+    prefs.begin("ytplayer", true);
+    String cachedIp = prefs.getString("srv_ip", "");
+    prefs.end();
+    if (cachedIp.isEmpty() && strlen(SERVER_HOST) > 0) cachedIp = SERVER_HOST;
+    if (cachedIp.length() > 0) {
+        _serverIp = cachedIp;
+        _serverPort = SERVER_TCP_PORT;
+        if (connectTcp()) return true;
+    }
+    _serverIp = "";
     return false;
 }
 
@@ -202,6 +250,7 @@ bool WifiStreamClient::connectTcp() {
         _udpSlots[s].active = false;
     }
 
+    _serverDiscIntervalMs = 4000UL;
     _status = NetStatus::CONNECTED;
     Serial.printf("[NET] Connected to %s:%u (UDP video :%u)\n",
                   _serverIp.c_str(), _serverPort, UDP_VIDEO_PORT);
@@ -334,9 +383,34 @@ int WifiStreamClient::drainUdpVideo() {
     return drained;
 }
 
+bool WifiStreamClient::hasCompanion() const {
+    if (!_compMtx) return _companionIp.length() > 0;
+    xSemaphoreTake(_compMtx, portMAX_DELAY);
+    bool has = _companionIp.length() > 0;
+    xSemaphoreGive(_compMtx);
+    return has;
+}
+
+String WifiStreamClient::getCompanionIp() const {
+    if (!_compMtx) return _companionIp;
+    xSemaphoreTake(_compMtx, portMAX_DELAY);
+    String copy = _companionIp;
+    xSemaphoreGive(_compMtx);
+    return copy;
+}
+
 bool WifiStreamClient::writePacketDirect(uint8_t type, const void* data, uint32_t len, uint32_t ptsMs) {
     if (!_tcp.connected()) return false;
     PacketHeader hdr{PROTO_MAGIC, type, 0, ptsMs, len};
+    if (len > 0 && data && len <= 512) {
+        uint8_t pkt[sizeof(PacketHeader) + 512];
+        memcpy(pkt, &hdr, sizeof(hdr));
+        memcpy(pkt + sizeof(hdr), data, len);
+        size_t tot = sizeof(hdr) + (size_t)len;
+        bool ok = (_tcp.write(pkt, tot) == tot);
+        if (!ok) _tcp.stop();
+        return ok;
+    }
     size_t w1 = _tcp.write((const uint8_t*)&hdr, sizeof(hdr));
     size_t w2 = (len > 0 && data) ? _tcp.write((const uint8_t*)data, len) : 0;
     bool ok = (w1 == sizeof(hdr)) && (w2 == len);
@@ -365,6 +439,266 @@ void WifiStreamClient::clearTxQueue() {
     }
 }
 
+bool WifiStreamClient::ensureCompanionIp() {
+    if (WiFi.status() == WL_CONNECTED && WiFi.SSID() == "N16R8-Direct") {
+        xSemaphoreTake(_compMtx, portMAX_DELAY);
+        _companionIp = "192.168.4.1";
+        _compFailCount = 0;
+        xSemaphoreGive(_compMtx);
+        return true;
+    }
+    if (hasCompanion()) return true;
+    return discoverCompanion();
+}
+
+bool WifiStreamClient::rediscoverCompanion() {
+    xSemaphoreTake(_compMtx, portMAX_DELAY);
+    _companionIp = "";
+    _compFailCount = 0;
+    xSemaphoreGive(_compMtx);
+    return discoverCompanion();
+}
+
+bool WifiStreamClient::discoverCompanion() {
+    if (WiFi.status() != WL_CONNECTED) return false;
+    if (WiFi.SSID() == "N16R8-Direct") {
+        xSemaphoreTake(_compMtx, portMAX_DELAY);
+        _companionIp = "192.168.4.1";
+        _compFailCount = 0;
+        xSemaphoreGive(_compMtx);
+        return true;
+    }
+    WiFiUDP probe;
+    if (!probe.begin(8897) && !probe.begin(8898)) return false;
+
+    IPAddress bcast(255, 255, 255, 255);
+    IPAddress local = WiFi.localIP();
+    IPAddress sub = WiFi.subnetMask();
+    IPAddress dirBcast(local[0] | ~sub[0], local[1] | ~sub[1], local[2] | ~sub[2], local[3] | ~sub[3]);
+
+    bool found = false;
+    String foundIp;
+    uint32_t t0 = millis();
+    uint32_t lastSend = 0;
+    while (millis() - t0 < 550UL) {
+        uint32_t now = millis();
+        if (lastSend == 0 || (now - lastSend >= 180UL)) {
+            lastSend = now;
+            probe.beginPacket(dirBcast, 8896);
+            probe.print("ESPYT_COMPANION_DISCOVER");
+            probe.endPacket();
+
+            probe.beginPacket(bcast, 8896);
+            probe.print("ESPYT_COMPANION_DISCOVER");
+            probe.endPacket();
+        }
+        int plen = probe.parsePacket();
+        if (plen > 0) {
+            char buf[64]{};
+            int n = probe.read(buf, sizeof(buf) - 1);
+            buf[n] = '\0';
+            if (strncmp(buf, "ESPYT_COMPANION:", 16) == 0) {
+                const char* rest = buf + 16;
+                const char* colon = strchr(rest, ':');
+                foundIp = colon ? String(rest).substring(0, (unsigned int)(colon - rest))
+                                : probe.remoteIP().toString();
+                if (foundIp.length() > 0) {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    probe.stop();
+
+    if (!found) {
+        static bool s_mdnsInit = false;
+        if (!s_mdnsInit) s_mdnsInit = MDNS.begin("s3mini");
+        IPAddress mdnsIp = MDNS.queryHost("n16r8", 1000);
+        if (mdnsIp != IPAddress(0, 0, 0, 0)) {
+            foundIp = mdnsIp.toString();
+            found = true;
+        }
+    }
+
+    if (found && foundIp.length() > 0) {
+        xSemaphoreTake(_compMtx, portMAX_DELAY);
+        _companionIp = foundIp;
+        _compFailCount = 0;
+        xSemaphoreGive(_compMtx);
+
+        Preferences prefs;
+        prefs.begin("ytplayer", false);
+        prefs.putString("comp_ip", foundIp);
+        prefs.end();
+        Serial.printf("[COMP] N16R8 Companion ready at %s\n", foundIp.c_str());
+    }
+    return found;
+}
+
+void WifiStreamClient::serviceOfflineCompanion() {
+    String compIp = getCompanionIp();
+    if (compIp.isEmpty() || WiFi.status() != WL_CONNECTED) return;
+
+    auto noteCompResult = [&](bool ok) {
+        if (ok) {
+            _compFailCount = 0;
+        } else if (++_compFailCount >= 2) {
+            _compFailCount = 0;
+            xSemaphoreTake(_compMtx, portMAX_DELAY);
+            _companionIp = "";
+            xSemaphoreGive(_compMtx);
+            Serial.println("[COMP] Companion unreachable, clearing stale IP");
+        }
+    };
+
+    if (_needOfflineWeather) {
+        _needOfflineWeather = false;
+        HTTPClient http;
+        http.setTimeout(2500);
+        bool ok = false;
+        if (http.begin("http://" + compIp + "/api/weather")) {
+            if (http.GET() == 200) {
+                ok = true;
+                String body = http.getString();
+                if (body.length() > 10) pushEvent(PKT_WEATHER_DATA, (const uint8_t*)body.c_str(), body.length());
+            }
+            http.end();
+        }
+        noteCompResult(ok);
+    }
+
+    if (_needOfflineRadio) {
+        _needOfflineRadio = false;
+        HTTPClient http;
+        http.setTimeout(2500);
+        bool ok = false;
+        if (http.begin("http://" + compIp + "/api/offline/tracks?fmt=radio")) {
+            if (http.GET() == 200) {
+                ok = true;
+                String body = http.getString();
+                if (body.length() > 10) pushEvent(PKT_RADIO_DATA, (const uint8_t*)body.c_str(), body.length());
+            }
+            http.end();
+        }
+        noteCompResult(ok);
+    }
+
+    if (_needOfflineTts) {
+        _needOfflineTts = false;
+        xSemaphoreTake(_compMtx, portMAX_DELAY);
+        String lang = _offlineTtsLang.length() ? _offlineTtsLang : String("zh-CN");
+        String text = _offlineTtsText;
+        xSemaphoreGive(_compMtx);
+        if (text.length() > 0 && _player) {
+            HTTPClient http;
+            http.setTimeout(7000);
+            String url = "http://" + compIp + "/api/tts?lang=" + urlEncodeUtf8(lang) +
+                         "&text=" + urlEncodeUtf8(text);
+            bool ok = false;
+            if (http.begin(url)) {
+                if (http.GET() == 200) {
+                    ok = true;
+                    WiFiClient* st = http.getStreamPtr();
+                    int rem = http.getSize();
+                    uint8_t buf[2048];
+                    bool first = true;
+                    uint32_t t0 = millis();
+                    while (!_needOfflineTts && http.connected() && (rem > 0 || rem == -1) && (millis() - t0 < 8000)) {
+                        size_t avail = st->available();
+                        if (avail > 0) {
+                            int n = st->readBytes(buf, min(avail, sizeof(buf)));
+                            if (n > 0) {
+                                int off = 0;
+                                while (off < n && !_needOfflineTts) {
+                                    uint32_t pushed = _player->pushTtsPCM(buf + off, (uint32_t)(n - off), first);
+                                    first = false;
+                                    if (pushed > 0) {
+                                        off += (int)pushed;
+                                    } else {
+                                        vTaskDelay(pdMS_TO_TICKS(15));
+                                    }
+                                }
+                                if (rem > 0) rem -= n;
+                                t0 = millis();
+                            }
+                        } else {
+                            if (rem == 0 || !st->connected()) break;
+                            vTaskDelay(pdMS_TO_TICKS(5));
+                        }
+                    }
+                }
+                http.end();
+            }
+            noteCompResult(ok);
+        }
+    }
+
+    if (_needOfflineAudio && _player) {
+        _needOfflineAudio = false;
+        _stopOfflineAudio = false;
+        xSemaphoreTake(_compMtx, portMAX_DELAY);
+        String file = _offlineAudioFile;
+        String title = _offlineAudioTitle;
+        xSemaphoreGive(_compMtx);
+        if (file.length() > 0) {
+            HTTPClient http;
+            http.setTimeout(4000);
+            bool ok = false;
+            if (http.begin("http://" + compIp + "/api/offline/stream?file=" + urlEncodeUtf8(file))) {
+                if (http.GET() == 200) {
+                    ok = true;
+                    int rem = http.getSize();
+                    StreamMeta meta{};
+                    strlcpy(meta.id, file.c_str(), sizeof(meta.id));
+                    strlcpy(meta.title, title.length() ? title.c_str() : "N16R8 Offline", sizeof(meta.title));
+                    strlcpy(meta.channel, "N16R8 Offline", sizeof(meta.channel));
+                    meta.durationSec = (rem > 0) ? (uint32_t)(rem / 44100UL) : 0;
+                    meta.audioOnly = true;
+                    meta.isLive = (rem <= 0);
+                    _player->beginStream(meta);
+                    pushEvent(PKT_STREAM_START, nullptr, 0);
+
+                    WiFiClient* st = http.getStreamPtr();
+                    uint8_t buf[2048];
+                    uint32_t pushedBytes = 0;
+                    uint32_t t0 = millis();
+                    while (!_stopOfflineAudio && WiFi.status() == WL_CONNECTED &&
+                           http.connected() && (rem > 0 || rem == -1) && (millis() - t0 < 5000)) {
+                        if (_player->getAudioBufferPct() > 75) {
+                            vTaskDelay(pdMS_TO_TICKS(25));
+                            t0 = millis();
+                            continue;
+                        }
+                        size_t avail = st->available();
+                        if (avail > 0) {
+                            int n = st->readBytes(buf, min(avail, sizeof(buf)));
+                            if (n > 0) {
+                                uint32_t ptsMs = (pushedBytes / 2) * 1000UL / 22050UL;
+                                _player->pushAudioPCM(buf, (uint32_t)n, ptsMs);
+                                pushedBytes += (uint32_t)n;
+                                if (rem > 0) rem -= n;
+                                t0 = millis();
+                            }
+                        } else {
+                            if (rem == 0 || !st->connected()) break;
+                            vTaskDelay(pdMS_TO_TICKS(5));
+                        }
+                    }
+                    if (!_stopOfflineAudio && _player->isPlaying()) {
+                        vTaskDelay(pdMS_TO_TICKS(400));
+                    }
+                    _player->endStream();
+                    pushEvent(PKT_STREAM_END, nullptr, 0);
+                }
+                http.end();
+            }
+            noteCompResult(ok);
+        }
+    }
+}
+
 void WifiStreamClient::taskLoop() {
     uint8_t busyLoops = 0;
     while (true) {
@@ -372,6 +706,7 @@ void WifiStreamClient::taskLoop() {
             ensureWifi();
             continue;
         }
+        _wifiFailCount = 0;
 
         if (!_tcp.connected()) {
             _status = NetStatus::SERVER_DISCOVERING;
@@ -380,8 +715,33 @@ void WifiStreamClient::taskLoop() {
                 _player->endStream();
             }
             clearTxQueue();
-            if (!discoverServer()) {
-                vTaskDelay(pdMS_TO_TICKS(300));
+            bool onN16Ap = (WiFi.SSID() == "N16R8-Direct");
+            if (onN16Ap) {
+                ensureCompanionIp();
+                serviceOfflineCompanion();
+                vTaskDelay(pdMS_TO_TICKS(15));
+                continue;
+            }
+            if (!hasCompanion()) {
+                uint32_t nowC = millis();
+                if (_lastCompanionProbeMs == 0 || (nowC - _lastCompanionProbeMs >= 4000UL)) {
+                    _lastCompanionProbeMs = nowC;
+                    discoverCompanion();
+                }
+            }
+            serviceOfflineCompanion();
+            uint32_t nowS = millis();
+            bool triedServer = false;
+            if (_lastServerDiscMs == 0 || (nowS - _lastServerDiscMs >= _serverDiscIntervalMs)) {
+                _lastServerDiscMs = nowS;
+                triedServer = discoverServer();
+                if (!triedServer && _serverDiscIntervalMs < 12000UL) {
+                    _serverDiscIntervalMs = min<uint32_t>(12000UL, _serverDiscIntervalMs + 4000UL);
+                }
+            }
+            if (!triedServer) {
+                serviceOfflineCompanion();
+                vTaskDelay(pdMS_TO_TICKS(15));
                 continue;
             }
         }
@@ -465,6 +825,11 @@ void WifiStreamClient::handlePacket(const PacketHeader& hdr, const uint8_t* payl
                 meta.audioOnly = doc["audio_only"] | false;
                 meta.isLive = doc["is_live"] | false;
                 meta.isFav = doc["is_fav"] | false;
+                meta.portrait = doc["portrait"] | false;
+                meta.isTikTok = doc["tiktok"] | false;
+                meta.tkIdx = doc["tk_idx"] | 0;
+                meta.tkTotal = doc["tk_total"] | 0;
+                meta.slideDir = (int8_t)(doc["slide_dir"] | 0);
                 if (_player) _player->beginStream(meta);
             }
             pushEvent(hdr.type, payload, hdr.length);
@@ -478,6 +843,10 @@ void WifiStreamClient::handlePacket(const PacketHeader& hdr, const uint8_t* payl
 
         case PKT_PING:
             writePacketDirect(PKT_PONG, nullptr, 0, hdr.pts_ms);
+            break;
+
+        case PKT_CONTROL:
+            pushEvent(hdr.type, payload, hdr.length);
             break;
 
         case PKT_THUMB_DATA: {
@@ -595,6 +964,15 @@ bool WifiStreamClient::sendSuggest(const String& query, bool openList) {
 }
 
 bool WifiStreamClient::sendPlay(const String& id, const String& url, const String& title) {
+    if (!isConnected() && hasCompanion() && url.startsWith("n16r8://")) {
+        xSemaphoreTake(_compMtx, portMAX_DELAY);
+        _offlineAudioFile = url.substring(8);
+        _offlineAudioTitle = title;
+        xSemaphoreGive(_compMtx);
+        _stopOfflineAudio = false;
+        _needOfflineAudio = true;
+        return true;
+    }
     JsonDocument doc;
     doc["id"] = id;
     doc["url"] = url;
@@ -613,6 +991,10 @@ bool WifiStreamClient::sendRequestRecommend() {
 }
 
 bool WifiStreamClient::sendRequestWeather() {
+    if (!isConnected() && hasCompanion()) {
+        _needOfflineWeather = true;
+        return true;
+    }
     return sendPacket(PKT_WEATHER_REQ, nullptr, 0);
 }
 
@@ -633,6 +1015,10 @@ bool WifiStreamClient::sendToggleFavorite(const String& id, const String& title,
 }
 
 bool WifiStreamClient::sendRequestRadio() {
+    if (!isConnected() && hasCompanion()) {
+        _needOfflineRadio = true;
+        return true;
+    }
     return sendPacket(PKT_RADIO_REQ, nullptr, 0);
 }
 
@@ -671,15 +1057,35 @@ bool WifiStreamClient::sendSettingUpdate(const String& jsonPatch) {
 
 bool WifiStreamClient::sendTtsRequest(const String& text, const char* lang) {
     if (text.length() == 0) return false;
+    const char* l = (lang && lang[0]) ? lang : "zh-CN";
+    if (!isConnected() && hasCompanion()) {
+        xSemaphoreTake(_compMtx, portMAX_DELAY);
+        _offlineTtsLang = l;
+        _offlineTtsText = text;
+        xSemaphoreGive(_compMtx);
+        _needOfflineTts = true;
+        return true;
+    }
     JsonDocument doc;
     doc["text"] = text;
-    doc["lang"] = (lang && lang[0]) ? lang : "zh-CN";
+    doc["lang"] = l;
     String out;
     serializeJson(doc, out);
     return sendPacket(PKT_TTS_REQ, out.c_str(), out.length());
 }
 
+bool WifiStreamClient::sendTikTokAction(const char* action) {
+    JsonDocument doc;
+    doc["action"] = (action && action[0]) ? action : "open";
+    String out;
+    serializeJson(doc, out);
+    return sendPacket(PKT_TIKTOK_REQ, out.c_str(), out.length());
+}
+
 bool WifiStreamClient::sendStop() {
+    _stopOfflineAudio = true;
+    _needOfflineAudio = false;
+    if (!isConnected()) return true;
     return sendPacket(PKT_STOP_REQ, nullptr, 0);
 }
 

@@ -1,0 +1,15 @@
+# Build & IDE artifacts
+.pio/
+.vscode/
+compile_commands.json
+__pycache__/
+*.pyc
+*.pyo
+*.log
+*.tmp
+
+# Runtime state, browser profiles, cookies & user settings
+server/data/
+
+# Generated HSK binary assets & SRS data (rebuilt via tools/build_hsk_assets.py)
+n16r8_companion/hsk_data/

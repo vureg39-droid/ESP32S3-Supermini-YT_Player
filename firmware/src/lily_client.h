@@ -5,12 +5,15 @@
 #include <vector>
 #include "config.h"
 
+class AVPlayer;
+
 #define LILY_PROTO_MAGIC 0x4C46  // 'LF'
 
 enum LilyPktType : uint8_t {
     LILY_PKT_STATE     = 0x01,
     LILY_PKT_HANZI_BMP = 0x02,
     LILY_PKT_PING      = 0x03,
+    LILY_PKT_TTS_PCM   = 0x04,
     LILY_PKT_CMD       = 0x81,
     LILY_PKT_PONG      = 0x82
 };
@@ -69,11 +72,19 @@ struct LilyState {
     uint16_t goodDays = 1;
     uint16_t hardDays = 1;
     uint16_t easyDays = 4;
+
+    // Hands-free Audio Loop & 4-choice HSK Quiz
+    bool     autoLoop = false;
+    String   quizOpts[4];
+    int8_t   quizRes = -1;
+    uint8_t  quizCorrect = 0;
+    uint16_t quizStreak = 0;
+    uint16_t quizScore = 0;
 };
 
 class LilyClient {
 public:
-    bool begin();
+    bool begin(AVPlayer* player = nullptr);
     void poll();
 
     void startScan();
@@ -81,13 +92,17 @@ public:
     bool isScanning() const { return _scanning; }
     uint32_t getScanStartMs() const { return _scanStartMs; }
 
-    bool connectTo(const String& ip, uint16_t port = LILYLINK_TCP_PORT);
+    bool connectTo(const String& ip, uint16_t port = LILYLINK_TCP_PORT, bool saveAsLilyIp = true);
+    bool reconnectLast();
     void disconnect(bool notifyBye = true);
     bool isConnected() const { return _connected; }
+    bool isN16R8Mode() const { return _connected && _isN16R8; }
+    bool wasN16R8Mode() const { return _lastWasN16R8; }
     const String& getConnectedIp() const { return _connectedIp; }
     const String& getSavedIp() const { return _savedIp; }
 
     bool sendCmd(const char* cmd, int32_t arg = 0);
+    bool sendTtsCmd(const String& text);
     void optimisticHomeStep(int delta);
     void optimisticToggleHint();
     void clearToast() { _state.toast = ""; }
@@ -103,11 +118,13 @@ public:
     bool getHanziBitmap(uint16_t cardId, const uint8_t*& outData, uint16_t& outW, uint16_t& outH) const;
 
 private:
+    AVPlayer* _player = nullptr;
     WiFiUDP   _udp;
     WiFiClient _tcp;
     bool      _udpOpen = false;
     bool      _scanning = false;
     bool      _connected = false;
+    bool      _isN16R8 = false;
     bool      _stateDirty = false;
     bool      _bmpDirty = false;
     bool      _justDisconnected = false;
@@ -116,6 +133,9 @@ private:
 
     String    _savedIp;
     String    _connectedIp;
+    String    _lastIp;
+    uint16_t  _lastPort = LILYLINK_TCP_PORT;
+    bool      _lastWasN16R8 = false;
     uint32_t  _scanStartMs = 0;
     uint32_t  _lastProbeMs = 0;
     uint32_t  _lastRxMs = 0;
@@ -141,6 +161,6 @@ private:
     void sendDiscoveryProbes();
     void drainUdpReplies();
     bool sendPacket(uint8_t type, const void* data, uint32_t len);
-    void handlePacket(uint8_t type, const uint8_t* payload, uint32_t len);
+    void handlePacket(uint8_t type, uint8_t flags, const uint8_t* payload, uint32_t len);
     void handleDisconnectEvent();
 };

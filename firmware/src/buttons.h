@@ -16,6 +16,13 @@ enum class BtnEvent : uint8_t {
     OK_LONG_3S
 };
 
+static constexpr uint8_t BTN_HOLD_UP    = (1u << 0);
+static constexpr uint8_t BTN_HOLD_DOWN  = (1u << 1);
+static constexpr uint8_t BTN_HOLD_LEFT  = (1u << 2);
+static constexpr uint8_t BTN_HOLD_RIGHT = (1u << 3);
+static constexpr uint8_t BTN_HOLD_OK    = (1u << 4);
+static constexpr uint8_t BTN_HOLD_BACK  = (1u << 5);
+
 class Buttons {
 public:
     // Creates the event queue and a dedicated high-priority scan task (core 1).
@@ -24,6 +31,7 @@ public:
     // Non-blocking: pops one queued event (called from loop()).
     BtnEvent poll();
     void flushQueue();
+    static uint8_t heldMask();
 
     // Optional "fast path": called inside the button task the moment a press/repeat
     // is detected. Return true if the event was fully handled (not queued).

@@ -4,12 +4,12 @@
 // ============================================================================
 // 1. WI-FI & SERVER CONFIGURATION
 // ============================================================================
-#define WIFI_SSID           "501 19.06"
-#define WIFI_PASSWORD       "66666666"
+#define WIFI_SSID           "YOUR_WIFI_SSID"
+#define WIFI_PASSWORD       "YOUR_WIFI_PASSWORD"
 
 // Optional fallback server IP (leave empty "" to rely on auto UDP discovery,
 // or set your PC's LAN IP e.g. "192.168.1.100" for instant zero-wait connect)
-#define SERVER_HOST         "192.168.36.108"
+#define SERVER_HOST         ""
 #define SERVER_TCP_PORT     8888
 #define SERVER_UDP_PORT     8889
 #define UDP_VIDEO_PORT      8890
@@ -37,7 +37,7 @@
 #define TFT_HEIGHT          240
 #define TFT_ROTATION        3       // 1 or 3 for Landscape 320x240
 #define TFT_INVERT          true    // Most 2.0" ST7789V IPS displays require true
-#define TFT_SPI_FREQ        60000000
+#define TFT_SPI_FREQ        80000000
 
 // ============================================================================
 // 3. MAX98357A I2S AUDIO DAC PINOUT
@@ -72,7 +72,7 @@
 // ============================================================================
 // 5. STREAMING & PSRAM BUFFER TUNING (2MB PSRAM)
 // ============================================================================
-#define VIDEO_RING_SLOTS    24      // 24 frames * 36KB = 864KB PSRAM (~1.5s @ 16fps), leaves headroom for full-screen UI framebuffer
+#define VIDEO_RING_SLOTS    22      // 22 frames * 36KB = 792KB PSRAM (~1.37s @ 16fps), leaves ~95KB free PSRAM headroom
 #define VIDEO_MAX_FRAME_SZ  36864   // 36KB max per 320x240 JPEG frame
 #define AUDIO_RING_BYTES    196608  // 192KB PSRAM (~4.45s @ 22050Hz 16-bit mono)
 #define AUDIO_PREBUFFER_MS  320     // Fast start (~320ms) balanced with server 850ms lead
@@ -85,6 +85,7 @@
 // ============================================================================
 // 6. LILYGO T-DISPLAY-S3 HYBRID LINK & CHINESE TTS MIXER
 // ============================================================================
-#define LILYLINK_UDP_PORT   8895
-#define LILYLINK_TCP_PORT   8896
-#define TTS_RING_BYTES      98304   // 96KB PSRAM (~2.2s @ 22050Hz 16-bit mono TTS)
+#define LILYLINK_UDP_PORT      8895
+#define LILYLINK_TCP_PORT      8896
+#define COMPANION_HSK_TCP_PORT 8899
+#define TTS_RING_BYTES      98304   // 96KB PSRAM (~2.23s @ 22050Hz; peaks ~64KB with N16R8 lead pacing, keeps PSRAM/SRAM abundant)

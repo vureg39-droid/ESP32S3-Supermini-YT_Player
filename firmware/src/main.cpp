@@ -31,6 +31,7 @@ static volatile uint32_t volChangedMs = 0;
 static uint8_t           lastSavedNvsVol = 255;
 static uint8_t           lastSavedNvsBr  = 255;
 static uint8_t           lastSavedNvsRot = 255;
+static uint8_t           lastSavedNvsTkRot = 255;
 
 static void triggerWifiConfigPortal();
 
@@ -73,9 +74,9 @@ static void applySettingsJson(const String& jsonStr) {
     if (doc["rotation"].is<int>()) {
         int rot = doc["rotation"].as<int>();
         if (rot == 1 || rot == 3) {
-            int oldRot = tft.getRotation();
+            int oldRot = cfg.rotation;
             cfg.rotation = (uint8_t)rot;
-            {
+            if (!avPlayer.isTikTok() && ui.getCurrentScreen() != Screen::TIKTOK_WAIT) {
                 TftLockGuard lock;
                 tft.setRotation(rot);
             }
@@ -83,8 +84,30 @@ static void applySettingsJson(const String& jsonStr) {
                 prefs.putUChar("rot", (uint8_t)rot);
                 lastSavedNvsRot = (uint8_t)rot;
             }
-            if (rot != oldRot) {
+            if (rot != oldRot && !avPlayer.isTikTok() && ui.getCurrentScreen() != Screen::TIKTOK_WAIT) {
                 ui.redrawCurrentScreen();
+            }
+        }
+    }
+    if (doc["tiktok_rotation"].is<int>()) {
+        uint8_t tkRot = (uint8_t)(doc["tiktok_rotation"].as<int>() & 3);
+        if (tkRot != cfg.tiktokRotation && !ui.isLocalTkRotRecent()) {
+            uint8_t oldRot = cfg.tiktokRotation;
+            bool orientFlip = ((oldRot & 1) != (tkRot & 1));
+            cfg.tiktokRotation = tkRot;
+            if (tkRot != lastSavedNvsTkRot) {
+                prefs.putUChar("tk_rot", tkRot);
+                lastSavedNvsTkRot = tkRot;
+            }
+            if (avPlayer.isTikTok() || ui.getCurrentScreen() == Screen::TIKTOK_WAIT) {
+                if (orientFlip && avPlayer.isTikTok() && avPlayer.isPlaying()) {
+                    avPlayer.endStream();
+                }
+                TftLockGuard lock;
+                tft.setVerticalScrollStart(0);
+                tft.setRotation(tkRot);
+                tft.fillScreen(TFT_BLACK);
+                if (ui.getCurrentScreen() == Screen::TIKTOK_WAIT) ui.redrawCurrentScreen();
             }
         }
     }
@@ -132,10 +155,14 @@ static bool fastButtonHandler(BtnEvent ev) {
     ui.noteUserActivity();
     if (ui.getCurrentScreen() != Screen::PLAYER) return false;
 
-    if (ev == BtnEvent::UP || ev == BtnEvent::DOWN) {
+    bool isTkMode = avPlayer.isTikTok();
+    BtnEvent volUpEv   = isTkMode ? BtnEvent::RIGHT : BtnEvent::UP;
+    BtnEvent volDownEv = isTkMode ? BtnEvent::LEFT  : BtnEvent::DOWN;
+
+    if (ev == volUpEv || ev == volDownEv) {
         if (!avPlayer.isPlaying()) return false;
         int v = avPlayer.getVolume();
-        if (ev == BtnEvent::UP) {
+        if (ev == volUpEv) {
             v = (v < 20) ? min(20, v + 2) : min(100, v + 5);
         } else {
             v = (v <= 20) ? max(0, v - 2) : max(20, v - 5);
@@ -143,11 +170,16 @@ static bool fastButtonHandler(BtnEvent ev) {
         avPlayer.setVolume((uint8_t)v);
         ui.notifyLocalVolumeChange((uint8_t)v);
         if (!avPlayer.isAudioOnly()) {
-            avPlayer.triggerOSD(OSD_TIMEOUT_MS);
+            avPlayer.triggerVolumeOSD(1600);
         }
         volChangedMs = millis();
         volSendPending = true;
         return true;
+    }
+
+    if (isTkMode) {
+        // Let UP/DOWN pass through to DisplayUI::handleButton for Prev/Next TikTok clip!
+        return false;
     }
 
     if (ev == BtnEvent::LEFT || ev == BtnEvent::RIGHT) {
@@ -187,7 +219,7 @@ static void rgbLedTaskEntry(void* /*arg*/) {
     while (true) {
         uint32_t now = millis();
 
-        if (avPlayer.isAudioOutputActive() && avPlayer.getVolume() > 0) {
+        if (!ui.isNightHourActive() && !ui.isPanelSleeping() && avPlayer.isAudioOutputActive() && avPlayer.getVolume() > 0) {
             float bass = avPlayer.getBassLevel();
             if (bass > 0.14f && bass >= curPulse) {
                 // Rising bass hit: snap flash on immediately and shift color on new beats
@@ -456,6 +488,16 @@ static void processNetEvents() {
                 applySettingsJson(evt.json);
                 break;
 
+            case PKT_TIKTOK_DATA: {
+                JsonDocument doc;
+                if (!deserializeJson(doc, evt.json)) {
+                    bool ok = doc["ok"] | false;
+                    String status = doc["status"] | "";
+                    ui.onTikTokStatus(ok, status);
+                }
+                break;
+            }
+
             case PKT_CONTROL: {
                 JsonDocument doc;
                 if (!deserializeJson(doc, evt.json)) {
@@ -504,10 +546,14 @@ void setup() {
     uint8_t savedRot = prefs.getUChar("rot", TFT_ROTATION);
     if (savedRot != 1 && savedRot != 3) savedRot = TFT_ROTATION;
     lastSavedNvsRot = savedRot;
+    uint8_t savedTkRot = prefs.getUChar("tk_rot", 0);
+    if (savedTkRot > 3) savedTkRot = 0;
+    lastSavedNvsTkRot = savedTkRot;
     uint8_t savedBr  = prefs.getUChar("bright", 220);
     lastSavedNvsBr = savedBr;
     uint8_t savedVcom = prefs.getUChar("vcom_v2", LGFX_ST7789::DEFAULT_VCOM);
     if (savedVcom < 8 || savedVcom > 54) savedVcom = LGFX_ST7789::DEFAULT_VCOM;
+    bool savedNight = prefs.isKey("night_mode") ? prefs.getBool("night_mode", true) : true;
     bool forcePortal = prefs.getBool("force_portal", false);
     String savedSrvIp = prefs.getString("srv_ip", SERVER_HOST);
     if (forcePortal) {
@@ -521,7 +567,7 @@ void setup() {
     tft.setBrightness(savedBr);
 
     ui.begin(&tft, &avPlayer, &netClient, &lilyClient);
-    ui.initHardwareSettings(savedVol, savedBr, savedRot, savedVcom);
+    ui.initHardwareSettings(savedVol, savedBr, savedRot, savedVcom, savedTkRot, savedNight);
     ui.setWifiPortalCallback(triggerWifiConfigPortal);
 
     // Terminal Hardware Check Boot Sequence
@@ -562,7 +608,17 @@ void setup() {
     if (forcePortal) {
         wifiOk = wm.startConfigPortal("ESP32-YouTube-Setup");
     } else {
+        wm.setConfigPortalTimeout(10); // Don't hang offline if router absent; check N16R8-Direct SoftAP below
         wifiOk = wm.autoConnect("ESP32-YouTube-Setup");
+        if (!wifiOk) {
+            ui.bootTermStatus("WiFi", "N16R8-Direct...");
+            WiFi.begin("N16R8-Direct", "12345678");
+            uint32_t tAp = millis();
+            while (WiFi.status() != WL_CONNECTED && (millis() - tAp < 5500UL)) {
+                delay(150);
+            }
+            wifiOk = (WiFi.status() == WL_CONNECTED);
+        }
     }
 
     String newSrvIp = customSrvIp.getValue();
@@ -590,9 +646,12 @@ void setup() {
     buttons.begin();
 
     netClient.begin(&avPlayer);
-    lilyClient.begin();
+    lilyClient.begin(&avPlayer);
     netClient.startTask();
     avPlayer.startTasks();
+    Serial.printf("[SYS] Ready — Free PSRAM: %u B | Free SRAM: %u B\n",
+                  (unsigned)ESP.getFreePsram(),
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     bootWaitStartMs = millis();
 }
 
@@ -622,14 +681,17 @@ void loop() {
     processNetEvents();
     lilyClient.poll();
 
-    // 3. Poll 6 hardware navigation buttons
-    BtnEvent ev = buttons.poll();
-    if (ev == BtnEvent::OK_LONG_3S) {
-        triggerWifiConfigPortal();
-        return;
-    }
-    if (ev != BtnEvent::NONE && bootCompleted) {
-        ui.handleButton(ev, buttons.isLastRepeat());
+    // 3. Drain up to 6 queued hardware button events for zero-lag response
+    for (int i = 0; i < 6; ++i) {
+        BtnEvent ev = buttons.poll();
+        if (ev == BtnEvent::NONE) break;
+        if (ev == BtnEvent::OK_LONG_3S) {
+            triggerWifiConfigPortal();
+            return;
+        }
+        if (bootCompleted) {
+            ui.handleButton(ev, buttons.isLastRepeat());
+        }
     }
 
     // 4. Periodic UI animations & 60 FPS mini-games
@@ -660,8 +722,8 @@ void loop() {
         netClient.sendTelemetry(ui.getScreenName());
     }
 
-    // 6. ProMotion-style adaptive loop pacing (fast 12ms idle wakeup for instant button response)
-    if (ui.isAnimating() || ui.isGameHighFps()) {
+    // 6. ProMotion-style adaptive loop pacing (1ms while TTS/LilyLink N16R8 or animations run)
+    if (ui.isAnimating() || ui.isGameHighFps() || avPlayer.isTtsActive() || lilyClient.isN16R8Mode()) {
         delay(1);
     } else if (ui.isHighRefreshActive() || avPlayer.isPlaying()) {
         delay(3);

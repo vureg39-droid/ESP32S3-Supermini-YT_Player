@@ -11,42 +11,45 @@
 #include <time.h>
 
 // ============================================================================
-// MIDNIGHT NAVY & CORAL RED PALETTE (Inspired by Reference UI)
+// HIGH-CONTRAST OBSIDIAN + SKY CYAN PALETTE (2.0" ST7789V IPS + N16R8 Sync)
 // ============================================================================
-static constexpr uint16_t COL_BG       = 0x0000; // #000000 Pure Black (zero ST7789V IPS ghosting)
-static constexpr uint16_t COL_PANEL    = 0x10C4; // #151926 Navy Panel / Card
-static constexpr uint16_t COL_SEL      = 0x2148; // #222A44 Selected Card / Row
-static constexpr uint16_t COL_LINE     = 0x2989; // #283048 Subtle Border / Track
-static constexpr uint16_t COL_WELL     = 0x1926; // #1C2234 Icon Circle Well
-static constexpr uint16_t COL_WELL_ACC = 0x5104; // #522024 Coral-tinted Icon Well
-static constexpr uint16_t COL_ACC      = 0xFA27; // #FF453A Coral Red Accent
-static constexpr uint16_t COL_WHITE    = 0xF7DF; // #F6F8FC Soft Pure White
-static constexpr uint16_t COL_SUB      = 0xCE9C; // #CDD3E2 Soft Silver Text
-static constexpr uint16_t COL_DIM      = 0x8C95; // #8A93AA Muted Slate
-static constexpr uint16_t COL_GOLD     = 0xFE20; // #FFC400 Gold Accent / Peaks
-static constexpr uint16_t COL_GOLD_BG  = 0x3262; // #332B10 Translucent Gold Pill
-static constexpr uint16_t COL_GREEN    = 0x362B; // #34C759 Online / OK
-static constexpr uint16_t COL_BLUE     = 0x5D1F; // #5AA0FF Rain / Cool Accent
-static constexpr uint16_t COL_HUD_BG   = 0x0883; // #0C0E18 OSD Strip Background
+static constexpr uint16_t COL_BG       = 0x0000; // #000000 Pure Black
+static constexpr uint16_t COL_PANEL    = 0x10E6; // #121C30 Elevated Midnight Slate Card
+static constexpr uint16_t COL_SEL      = 0x19EF; // #1B3E78 Rich Sky-Navy Selected Row/Card
+static constexpr uint16_t COL_LINE     = 0x2A2D; // #2B446A Crisp Visible Border / Divider
+static constexpr uint16_t COL_WELL     = 0x1969; // #1A2D48 Elevated Inner Well / Track / Pill
+static constexpr uint16_t COL_WELL_ACC = 0x1311; // #14628A Active Cyan Well
+static constexpr uint16_t COL_ACC      = 0x4E5F; // #4CC9FF Crisp Sky Cyan Accent
+static constexpr uint16_t COL_RED      = 0xFC0F; // #FF8096 High-Contrast Coral Red
+static constexpr uint16_t COL_WHITE    = 0xFFFF; // #FFFFFF Pure Crisp White
+static constexpr uint16_t COL_SUB      = 0xDF1D; // #D8E2F0 High-Clarity Silver Text
+static constexpr uint16_t COL_DIM      = 0x9CF5; // #9BA7BC Clearly Readable Slate Text
+static constexpr uint16_t COL_GOLD     = 0xFE65; // #FFCC29 Crisp Warm Gold
+static constexpr uint16_t COL_GOLD_BG  = 0x31A2; // #323410 Warm Gold Pill Bg
+static constexpr uint16_t COL_GREEN    = 0x4713; // #44E29A Crisp Mint Emerald
+static constexpr uint16_t COL_BLUE     = 0x4E5F; // #4CC9FF Sky Cyan
+static constexpr uint16_t COL_VIOLET   = 0xB4DF; // #B49AFF Crisp Soft Violet
+static constexpr uint16_t COL_HUD_BG   = 0x0884; // #0B1020 Dark OSD Strip
 
-// Authentic LilyGO Flashcard Palette (Dark Slate + Sky Cyan + Royal Blue)
-static constexpr uint16_t LILY_BG          = 0x0863; // #090E1A
-static constexpr uint16_t LILY_BAR_TOP     = 0x08A5; // #0F172A
-static constexpr uint16_t LILY_BAR_BOT     = 0x10C4; // #111827
-static constexpr uint16_t LILY_CARD_BG     = 0x10E7; // #131F38
-static constexpr uint16_t LILY_CARD_BORDER = 0x21CC; // #243B61
-static constexpr uint16_t LILY_TEXT_MAIN   = 0xFFDF; // #F8FAFC
-static constexpr uint16_t LILY_TEXT_SUB    = 0xCEBC; // #CBD5E1
-static constexpr uint16_t LILY_TEXT_MUTED  = 0x9517; // #94A3B8
-static constexpr uint16_t LILY_CYAN        = 0x3DFF; // #38BDF8
-static constexpr uint16_t LILY_GRN         = 0x4EF0; // #4ADE80
-static constexpr uint16_t LILY_YEL         = 0xFE62; // #FACC15
-static constexpr uint16_t LILY_WARM        = 0xFF31; // #FDE68A
-static constexpr uint16_t LILY_RED         = 0xFB8E; // #F87171
-static constexpr uint16_t LILY_SEL_BG      = 0x1A7B; // #1D4ED8
-static constexpr uint16_t LILY_SEL_BORDER  = 0x653F; // #60A5FA
-static constexpr uint16_t LILY_TOAST_BG    = 0x02E8; // #065F46
-static constexpr uint16_t LILY_TOAST_BD    = 0x3693; // #34D399
+// High-Contrast Flashcard Palette (Matching Obsidian + Sky Cyan)
+static constexpr uint16_t LILY_BG          = 0x0000; // #000000 Pure Black
+static constexpr uint16_t LILY_BAR_TOP     = 0x0884; // #0B1020 Top Header Strip
+static constexpr uint16_t LILY_BAR_BOT     = 0x08A5; // #0D1428 Bottom Hint Bar
+static constexpr uint16_t LILY_CARD_BG     = 0x10E6; // #121C30 Elevated Flashcard Surface
+static constexpr uint16_t LILY_BOX_BG      = 0x1969; // #1A2D48 Inner Pill / Quiz Option / Track
+static constexpr uint16_t LILY_CARD_BORDER = 0x328E; // #325072 Crisp Visible Card Border
+static constexpr uint16_t LILY_TEXT_MAIN   = 0xFFFF; // #FFFFFF Pure White
+static constexpr uint16_t LILY_TEXT_SUB    = 0xDF1D; // #D8E2F0 High-Clarity Silver
+static constexpr uint16_t LILY_TEXT_MUTED  = 0x9CF5; // #9BA7BC Readable Muted Slate
+static constexpr uint16_t LILY_CYAN        = 0x4E5F; // #4CC9FF
+static constexpr uint16_t LILY_GRN         = 0x4713; // #44E29A
+static constexpr uint16_t LILY_YEL         = 0xFE65; // #FFCC29
+static constexpr uint16_t LILY_WARM        = 0xFEEA; // #FFDD55 Warm Yellow for Chinese Examples
+static constexpr uint16_t LILY_RED         = 0xFC0F; // #FF8096
+static constexpr uint16_t LILY_SEL_BG      = 0x19EF; // #1B3E78 Unmistakable Selected Row
+static constexpr uint16_t LILY_SEL_BORDER  = 0x4E5F; // #4CC9FF Bright Cyan Selection Border
+static constexpr uint16_t LILY_TOAST_BG    = 0x0B25; // #0C642A Deep Emerald Toast
+static constexpr uint16_t LILY_TOAST_BD    = 0x4713; // #44E29A
 
 static lgfx::PointerWrapper s_vnWrap14;
 static lgfx::PointerWrapper s_vnWrap19;
@@ -86,7 +89,7 @@ static const char* CITY_LIST[] = {
 };
 static constexpr int CITY_COUNT = sizeof(CITY_LIST) / sizeof(CITY_LIST[0]);
 
-static constexpr int SETTINGS_COUNT = 12;
+static constexpr int SETTINGS_COUNT = 15;
 
 static const char* KB_ALPHA[3][10] = {
     {"q", "w", "e", "r", "t", "y", "u", "i", "o", "p"},
@@ -409,7 +412,7 @@ void DisplayUI::begin(LGFX_ST7789* tft, AVPlayer* player, WifiStreamClient* net,
 
 bool DisplayUI::isHighRefreshActive() const {
     if (isAnimating()) return true;
-    if (_pcOkPending) return true;
+    if (_pcOkPending || _tkOkPending) return true;
     if (_lilyVolOsdActive && _screen == Screen::LILY_VIEW) return true;
     if (_screen == Screen::LOADING || (_screen == Screen::LILY_SCAN && _lily && _lily->isScanning())) return true;
     if (_screen == Screen::PLAYER && _player && _player->isAudioOnly()) {
@@ -439,6 +442,7 @@ const char* DisplayUI::getScreenName() const {
         case Screen::SETTINGS:       return "settings";
         case Screen::LILY_SCAN:      return "lily_scan";
         case Screen::LILY_VIEW:      return "lily_view";
+        case Screen::TIKTOK_WAIT:    return "tiktok";
         case Screen::LOADING:        return "loading";
         case Screen::PLAYER:         return "playing";
         default:                     return "idle";
@@ -852,13 +856,13 @@ void DisplayUI::bootTermInit() {
     _screen = Screen::BOOT;
     _termRow = 0;
     _g->fillScreen(COL_BG);
-    _g->fillRect(0, 0, TFT_WIDTH, 28, COL_PANEL);
-    _g->drawFastHLine(0, 28, TFT_WIDTH, COL_LINE);
-    _g->fillSmoothRoundRect(10, 6, 22, 16, 4, COL_ACC);
+    _g->fillRect(0, 0, TFT_WIDTH, 28, COL_BG);
+    _g->drawFastHLine(10, 28, TFT_WIDTH - 20, COL_LINE);
+    _g->fillSmoothRoundRect(10, 6, 22, 16, 4, COL_RED);
     _g->fillTriangle(18, 9, 18, 19, 26, 14, COL_WHITE);
     _g->setFont(fontSmall());
     _g->setTextDatum(ML_DATUM);
-    _g->setTextColor(COL_WHITE, COL_PANEL);
+    _g->setTextColor(COL_WHITE, COL_BG);
     _g->drawString("ESP32-S3 Boot", 40, 14);
     present();
 }
@@ -885,7 +889,7 @@ void DisplayUI::bootTermStep(const char* label, bool ok, const char* detail) {
     _g->fillRect(0, y, TFT_WIDTH, 22, COL_BG);
     _g->setFont(fontSmall());
     _g->setTextDatum(ML_DATUM);
-    _g->setTextColor(ok ? COL_GREEN : COL_ACC, COL_BG);
+    _g->setTextColor(ok ? COL_GREEN : COL_RED, COL_BG);
     _g->drawString(ok ? "[ OK ]" : "[FAIL]", 12, y + 10);
     _g->setTextColor(COL_WHITE, COL_BG);
     String line = String(label) + String(detail ? detail : "");
@@ -919,7 +923,7 @@ void DisplayUI::showWifiPortal(const char* apName, const char* apIp, bool restar
 
     _g->setFont(fontLarge());
     _g->setTextColor(COL_WHITE, COL_PANEL);
-    _g->drawString(apName ? apName : "ESP32-YouTube-Setup", TFT_WIDTH / 2, 102);
+    _g->drawString(fitWidth(_g, String(apName ? apName : "ESP32-YouTube-Setup"), TFT_WIDTH - 52), TFT_WIDTH / 2, 102);
 
     _g->drawFastHLine(44, 124, TFT_WIDTH - 88, COL_LINE);
 
@@ -939,7 +943,7 @@ void DisplayUI::showWifiPortal(const char* apName, const char* apIp, bool restar
 // ============================================================================
 void DisplayUI::drawStatusIcons(int rightX, int y) {
     // Clear right status zone cleanly so partial refreshes never ghost
-    _g->fillRect(rightX - 82, 1, 84, 26, COL_PANEL);
+    _g->fillRect(rightX - 102, 1, 104, 26, COL_BG);
 
     // 3-bar Wi-Fi signal icon
     int rssi = _net ? _net->getRssi() : -100;
@@ -948,7 +952,7 @@ void DisplayUI::drawStatusIcons(int rightX, int y) {
     int wx = rightX - 14;
     for (int i = 0; i < 3; ++i) {
         int bh = 4 + i * 3;
-        uint16_t c = (i < bars) ? COL_WHITE : COL_LINE;
+        uint16_t c = (i < bars) ? COL_ACC : COL_LINE;
         _g->fillRect(wx + i * 5, y + 10 - bh, 3, bh, c);
     }
 
@@ -962,17 +966,18 @@ void DisplayUI::drawStatusIcons(int rightX, int y) {
         snprintf(tb, sizeof(tb), "%02d:%02d", ti.tm_hour, ti.tm_min);
         _g->setFont(fontSmall());
         _g->setTextDatum(MR_DATUM);
-        _g->setTextColor(COL_WHITE, COL_PANEL);
+        _g->setTextColor(COL_WHITE, COL_BG);
         _g->drawString(tb, wx - 7, y + 5);
         clockLeftX = wx - 11 - _g->textWidth(tb);
         _lastHeaderMin = (uint32_t)(ti.tm_hour * 60 + ti.tm_min);
     }
 
-    // Background Music badge (♪) when playing audio in background
+    // Background Music badge (♪) next to clock
     bool bgMusic = (_player && _player->isPlaying() && _player->isAudioOnly() && _screen != Screen::PLAYER);
     _lastHeaderMusic = bgMusic;
+    int leftCur = clockLeftX;
     if (bgMusic) {
-        int nx = clockLeftX - 6;
+        int nx = leftCur - 6;
         uint16_t mc = _player->isPaused() ? COL_GOLD : COL_GREEN;
         _g->fillCircle(nx - 2, y + 8, 2, mc);
         _g->drawFastVLine(nx, y + 1, 7, mc);
@@ -1019,24 +1024,24 @@ void DisplayUI::refreshHeaderStatusIfNeeded(uint32_t nowMs) {
 
     if (curMin != _lastHeaderMin || bars != _lastHeaderBars || bgMusic != _lastHeaderMusic) {
         drawStatusIcons(TFT_WIDTH - 8, 9);
-        presentRect(TFT_WIDTH - 92, 0, 92, 28);
+        presentRect(TFT_WIDTH - 112, 0, 112, 28);
     }
 }
 
 void DisplayUI::drawHeader(const char* title, const char* rightHint, bool logo, bool chev) {
-    _g->fillRect(0, 0, TFT_WIDTH, 28, COL_PANEL);
-    _g->drawFastHLine(0, 28, TFT_WIDTH, COL_LINE);
+    _g->fillRect(0, 0, TFT_WIDTH, 28, COL_BG);
+    _g->drawFastHLine(10, 28, TFT_WIDTH - 20, COL_LINE);
 
     int x = 10;
     if (logo) {
-        _g->fillSmoothRoundRect(8, 6, 22, 16, 4, COL_ACC);
-        _g->fillTriangle(16, 9, 16, 19, 24, 14, COL_WHITE);
+        _g->fillSmoothRoundRect(10, 6, 22, 16, 4, COL_RED);
+        _g->fillTriangle(18, 9, 18, 19, 26, 14, COL_WHITE);
         x = 38;
     } else if (chev) {
-        _g->drawLine(14, 9, 9, 14, COL_DIM);
-        _g->drawLine(9, 14, 14, 19, COL_DIM);
-        _g->drawLine(15, 9, 10, 14, COL_DIM);
-        _g->drawLine(10, 14, 15, 19, COL_DIM);
+        _g->drawLine(14, 9, 9, 14, COL_SUB);
+        _g->drawLine(9, 14, 14, 19, COL_SUB);
+        _g->drawLine(15, 9, 10, 14, COL_SUB);
+        _g->drawLine(10, 14, 15, 19, COL_SUB);
         x = 22;
     }
 
@@ -1045,15 +1050,16 @@ void DisplayUI::drawHeader(const char* title, const char* rightHint, bool logo, 
     int statusLeft = TFT_WIDTH - 88;
     if (rightHint && rightHint[0]) {
         _g->setFont(fontSmall());
+        String rh = fitWidth(_g, String(rightHint), 92);
         _g->setTextDatum(MR_DATUM);
-        _g->setTextColor(COL_DIM, COL_PANEL);
-        _g->drawString(rightHint, statusLeft - 6, 14);
-        statusLeft -= max(48, (int)_g->textWidth(rightHint) + 12);
+        _g->setTextColor(COL_SUB, COL_BG);
+        _g->drawString(rh, statusLeft - 6, 14);
+        statusLeft -= max(48, (int)_g->textWidth(rh) + 12);
     }
 
     _g->setFont(fontSmall());
     _g->setTextDatum(ML_DATUM);
-    _g->setTextColor(COL_WHITE, COL_PANEL);
+    _g->setTextColor(COL_WHITE, COL_BG);
     int maxTitleW = statusLeft - x - 4;
     if (maxTitleW < 60) maxTitleW = 60;
     _g->drawString(fitWidth(_g, String(title), maxTitleW), x, 14);
@@ -1065,10 +1071,10 @@ void DisplayUI::updateHeaderCounter(int selIdx, int total) {
     snprintf(cnt, sizeof(cnt), "%d/%d", selIdx + 1, total);
     const int rx = TFT_WIDTH - 144;
     const int rw = 52;
-    _g->fillRect(rx, 4, rw, 20, COL_PANEL);
+    _g->fillRect(rx, 4, rw, 20, COL_BG);
     _g->setFont(fontSmall());
     _g->setTextDatum(MR_DATUM);
-    _g->setTextColor(COL_DIM, COL_PANEL);
+    _g->setTextColor(COL_SUB, COL_BG);
     _g->drawString(cnt, TFT_WIDTH - 94, 14);
     presentRect(rx, 4, rw, 20);
 }
@@ -1127,7 +1133,7 @@ void DisplayUI::drawEmptyState(const char* iconKind, const char* title, const ch
     _g->setFont(fontLarge());
     _g->setTextDatum(MC_DATUM);
     _g->setTextColor(COL_WHITE, COL_BG);
-    _g->drawString(title, cx, 152);
+    _g->drawString(fitWidth(_g, String(title), TFT_WIDTH - 24), cx, 152);
 
     if (sub && sub[0]) {
         _g->setFont(fontSmall());
@@ -1231,6 +1237,133 @@ void DisplayUI::drawGridIcon(const char* kind, int cx, int cy, uint16_t col) {
         _g->drawRoundRect(cx - 5, cy - 5, 13, 13, 2, col);
         _g->drawRect(cx - 2, cy - 1, 7, 5, col);
         _g->drawFastVLine(cx + 1, cy - 3, 9, col);
+    } else if (strcmp(kind, "tiktok") == 0) {
+        // Layered cyan + coral + white TikTok musical note icon
+        uint16_t tkCyan  = 0x07FE;
+        uint16_t tkCoral = 0xFA2A;
+        _g->fillCircle(cx - 3, cy + 4, 4, tkCyan);
+        _g->drawFastVLine(cx + 0, cy - 7, 11, tkCyan);
+        _g->fillCircle(cx - 1, cy + 4, 4, tkCoral);
+        _g->drawFastVLine(cx + 2, cy - 7, 11, tkCoral);
+        _g->fillCircle(cx - 2, cy + 4, 4, col);
+        _g->fillRect(cx + 0, cy - 7, 3, 11, col);
+        _g->fillTriangle(cx + 2, cy - 7, cx + 2, cy - 3, cx + 7, cy - 3, tkCoral);
+        _g->drawFastHLine(cx + 2, cy - 4, 5, col);
+    }
+}
+
+void DisplayUI::drawHomeTileIcon(const char* kind, int cx, int cy, bool sel) {
+    uint16_t cardBg = sel ? COL_SEL : COL_PANEL;
+    uint16_t accent = COL_ACC;
+
+    if (strcmp(kind, "search") == 0)      accent = COL_ACC;
+    else if (strcmp(kind, "tiktok") == 0) accent = COL_RED;
+    else if (strcmp(kind, "star") == 0)   accent = COL_GOLD;
+    else if (strcmp(kind, "radio") == 0)  accent = COL_GREEN;
+    else if (strcmp(kind, "heart") == 0)  accent = COL_RED;
+    else if (strcmp(kind, "clock") == 0)  accent = COL_VIOLET;
+    else if (strcmp(kind, "pc") == 0)     accent = COL_ACC;
+    else if (strcmp(kind, "ctrl") == 0)   accent = COL_GOLD;
+    else if (strcmp(kind, "lily") == 0)   accent = COL_GREEN;
+    else if (strcmp(kind, "game") == 0)   accent = COL_VIOLET;
+    else if (strcmp(kind, "cal") == 0)    accent = COL_RED;
+    else if (strcmp(kind, "gear") == 0)   accent = COL_SUB;
+
+    uint16_t wellCol = blend565(cardBg, accent, sel ? 62 : 30);
+    _g->fillCircle(cx, cy, 18, wellCol);
+    if (sel) {
+        _g->drawCircle(cx, cy, 18, accent);
+    }
+
+    if (strcmp(kind, "search") == 0) {
+        _g->drawCircle(cx - 2, cy - 2, 6, accent);
+        _g->drawCircle(cx - 2, cy - 2, 5, COL_WHITE);
+        _g->drawLine(cx + 2, cy + 3, cx + 8, cy + 9, COL_WHITE);
+        _g->drawLine(cx + 3, cy + 2, cx + 9, cy + 8, accent);
+    } else if (strcmp(kind, "tiktok") == 0) {
+        _g->fillCircle(cx - 3, cy + 4, 4, COL_ACC);
+        _g->drawFastVLine(cx, cy - 8, 12, COL_ACC);
+        _g->fillCircle(cx - 1, cy + 4, 4, COL_RED);
+        _g->drawFastVLine(cx + 2, cy - 8, 12, COL_RED);
+        _g->fillCircle(cx - 2, cy + 4, 4, COL_WHITE);
+        _g->fillRect(cx, cy - 8, 2, 12, COL_WHITE);
+        _g->fillTriangle(cx + 1, cy - 8, cx + 1, cy - 4, cx + 7, cy - 4, COL_RED);
+        _g->drawFastHLine(cx + 1, cy - 5, 5, COL_WHITE);
+        _g->fillCircle(cx - 2, cy + 4, 1, wellCol);
+    } else if (strcmp(kind, "star") == 0) {
+        _g->fillTriangle(cx, cy - 9, cx - 3, cy - 2, cx + 3, cy - 2, COL_GOLD);
+        _g->fillTriangle(cx + 9, cy - 2, cx + 2, cy - 2, cx + 3, cy + 2, COL_GOLD);
+        _g->fillTriangle(cx - 9, cy - 2, cx - 2, cy - 2, cx - 3, cy + 2, COL_GOLD);
+        _g->fillTriangle(cx + 6, cy + 8, cx + 3, cy + 1, cx, cy + 4, COL_GOLD);
+        _g->fillTriangle(cx - 6, cy + 8, cx - 3, cy + 1, cx, cy + 4, COL_GOLD);
+        _g->fillCircle(cx, cy, 3, COL_GOLD);
+        _g->fillCircle(cx, cy, 1, COL_WHITE);
+    } else if (strcmp(kind, "radio") == 0) {
+        _g->drawLine(cx - 4, cy - 2, cx + 6, cy - 9, COL_SUB);
+        _g->fillCircle(cx + 6, cy - 9, 1, COL_GREEN);
+        _g->drawRoundRect(cx - 8, cy - 2, 16, 10, 3, COL_GREEN);
+        _g->fillRoundRect(cx - 7, cy - 1, 14, 8, 2, blend565(wellCol, COL_GREEN, 50));
+        _g->drawCircle(cx - 3, cy + 3, 2, COL_WHITE);
+        _g->drawFastHLine(cx + 2, cy + 1, 4, COL_WHITE);
+        _g->drawFastHLine(cx + 2, cy + 4, 4, COL_GOLD);
+    } else if (strcmp(kind, "heart") == 0) {
+        _g->fillCircle(cx - 4, cy - 2, 4, COL_RED);
+        _g->fillCircle(cx + 4, cy - 2, 4, COL_RED);
+        _g->fillTriangle(cx - 8, cy - 1, cx + 8, cy - 1, cx, cy + 8, COL_RED);
+        _g->fillCircle(cx - 5, cy - 3, 1, COL_WHITE);
+    } else if (strcmp(kind, "clock") == 0) {
+        _g->drawCircle(cx, cy, 8, COL_VIOLET);
+        _g->drawCircle(cx, cy, 7, COL_VIOLET);
+        _g->drawFastVLine(cx, cy - 5, 6, COL_WHITE);
+        _g->drawLine(cx, cy, cx + 4, cy + 2, COL_ACC);
+        _g->fillCircle(cx, cy, 1, COL_GOLD);
+    } else if (strcmp(kind, "pc") == 0) {
+        _g->fillRoundRect(cx - 7, cy - 7, 6, 6, 2, COL_ACC);
+        _g->fillRoundRect(cx + 1, cy - 7, 6, 6, 2, COL_GREEN);
+        _g->fillRoundRect(cx - 7, cy + 1, 6, 6, 2, COL_GOLD);
+        _g->drawRoundRect(cx + 1, cy + 1, 6, 6, 2, COL_WHITE);
+    } else if (strcmp(kind, "ctrl") == 0) {
+        _g->fillTriangle(cx + 2, cy - 9, cx - 6, cy + 1, cx, cy + 1, COL_GOLD);
+        _g->fillTriangle(cx - 2, cy + 9, cx + 6, cy - 1, cx, cy - 1, COL_GOLD);
+        _g->drawLine(cx + 1, cy - 7, cx - 4, cy, COL_WHITE);
+    } else if (strcmp(kind, "lily") == 0) {
+        _g->drawRoundRect(cx - 8, cy - 8, 12, 13, 2, COL_SUB);
+        _g->fillRoundRect(cx - 4, cy - 4, 12, 13, 2, wellCol);
+        _g->drawRoundRect(cx - 4, cy - 4, 12, 13, 2, COL_GREEN);
+        _g->fillRect(cx - 1, cy - 1, 6, 2, COL_WHITE);
+        _g->fillRect(cx - 1, cy + 3, 4, 2, COL_ACC);
+    } else if (strcmp(kind, "game") == 0) {
+        _g->drawRoundRect(cx - 9, cy - 5, 18, 11, 4, COL_VIOLET);
+        _g->fillRoundRect(cx - 8, cy - 4, 16, 9, 3, blend565(wellCol, COL_VIOLET, 45));
+        _g->fillRect(cx - 6, cy - 1, 5, 2, COL_WHITE);
+        _g->fillRect(cx - 4, cy - 3, 2, 6, COL_WHITE);
+        _g->fillCircle(cx + 4, cy - 2, 1, COL_ACC);
+        _g->fillCircle(cx + 6, cy + 1, 1, COL_GREEN);
+    } else if (strcmp(kind, "cal") == 0) {
+        _g->drawRoundRect(cx - 8, cy - 7, 16, 15, 3, COL_SUB);
+        _g->fillRoundRect(cx - 8, cy - 7, 16, 5, 2, COL_RED);
+        _g->fillRect(cx - 5, cy - 9, 2, 3, COL_WHITE);
+        _g->fillRect(cx + 3, cy - 9, 2, 3, COL_WHITE);
+        _g->fillCircle(cx - 4, cy + 1, 1, COL_ACC);
+        _g->fillCircle(cx,     cy + 1, 1, COL_WHITE);
+        _g->fillCircle(cx + 4, cy + 1, 1, COL_WHITE);
+        _g->fillCircle(cx - 4, cy + 5, 1, COL_WHITE);
+        _g->fillCircle(cx,     cy + 5, 1, COL_GOLD);
+    } else if (strcmp(kind, "gear") == 0) {
+        _g->drawCircle(cx, cy, 5, COL_SUB);
+        _g->drawCircle(cx, cy, 4, COL_WHITE);
+        for (int a = 0; a < 8; ++a) {
+            float rad = a * 0.785398f;
+            int x1 = cx + (int)roundf(cosf(rad) * 5.0f);
+            int y1 = cy + (int)roundf(sinf(rad) * 5.0f);
+            int x2 = cx + (int)roundf(cosf(rad) * 8.5f);
+            int y2 = cy + (int)roundf(sinf(rad) * 8.5f);
+            _g->drawLine(x1, y1, x2, y2, COL_SUB);
+        }
+        _g->fillCircle(cx, cy, 2, wellCol);
+        _g->drawPixel(cx, cy, COL_ACC);
+    } else {
+        drawGridIcon(kind, cx, cy, sel ? COL_WHITE : COL_DIM);
     }
 }
 
@@ -1251,8 +1384,8 @@ static constexpr int HOME_PAGES    = (HOME_TOTAL + HOME_PER_PAGE - 1) / HOME_PER
 static const HomeTile HOME_TILES[HOME_TOTAL] = {
     // Page 1 — Media & Discovery
     {"Tìm kiếm",    "search"},
+    {"TikTok",      "tiktok"},
     {"Đề xuất",     "star"},
-    {"Chủ đề",      "tag"},
     {"Radio",       "radio"},
     {"Yêu thích",   "heart"},
     {"Lịch sử",     "clock"},
@@ -1320,16 +1453,17 @@ void DisplayUI::drawHomeFrame(float selX, float selY, bool fullPush, bool pushNo
         _g->setClipRect(minX, minY, maxX - minX, maxY - minY);
     }
 
-    // 1. Draw base cards overlapping dirty band (3x2 edge-to-edge on current page)
+    // 1. Draw base cards overlapping dirty band (3x2 minimalist N16R8 slate cards)
     for (int li = 0; li < HOME_PER_PAGE; ++li) {
         if (baseIdx + li >= HOME_TOTAL) break;
         int x = HOME_X0 + (li % HOME_COLS) * (HOME_TW + HOME_GAP_X);
         int y = HOME_Y0 + (li / HOME_COLS) * (HOME_TH + HOME_GAP_Y);
         if (!fullPush && (x + HOME_TW <= minX || x >= maxX || y + HOME_TH <= minY || y >= maxY)) continue;
         _g->fillRoundRect(x, y, HOME_TW, HOME_TH, 12, COL_PANEL);
+        _g->drawRoundRect(x, y, HOME_TW, HOME_TH, 12, COL_LINE);
     }
 
-    // 2. Draw smooth gliding iOS selection card & coral border
+    // 2. Draw smooth gliding selection card & crisp 2px Sky Cyan border
     _g->fillRoundRect(sx, sy, HOME_TW, HOME_TH, 12, COL_SEL);
     _g->drawRoundRect(sx, sy, HOME_TW, HOME_TH, 12, COL_ACC);
     _g->drawRoundRect(sx + 1, sy + 1, HOME_TW - 2, HOME_TH - 2, 11, COL_ACC);
@@ -1345,9 +1479,8 @@ void DisplayUI::drawHomeFrame(float selX, float selY, bool fullPush, bool pushNo
         uint16_t cardBg = sel ? COL_SEL : COL_PANEL;
 
         int icx = x + HOME_TW / 2;
-        int icy = y + 32;
-        _g->fillCircle(icx, icy, 19, sel ? COL_WELL_ACC : COL_WELL);
-        drawGridIcon(HOME_TILES[gi].icon, icx, icy, sel ? COL_WHITE : COL_DIM);
+        int icy = y + 31;
+        drawHomeTileIcon(HOME_TILES[gi].icon, icx, icy, sel);
 
         int badgeVal = (gi == 4) ? _cfg.favCount : (gi == 5) ? _cfg.histCount : 0;
         if (badgeVal > 0) {
@@ -1357,10 +1490,10 @@ void DisplayUI::drawHomeFrame(float selX, float selY, bool fullPush, bool pushNo
             int bw = max(16, (int)_g->textWidth(btxt) + 8);
             int bx = x + HOME_TW - bw - 6;
             int by = y + 6;
-            if (fullPush) _g->fillSmoothRoundRect(bx, by, bw, 13, 6, sel ? COL_ACC : COL_LINE);
-            else          _g->fillRoundRect(bx, by, bw, 13, 6, sel ? COL_ACC : COL_LINE);
+            if (fullPush) _g->fillSmoothRoundRect(bx, by, bw, 13, 6, sel ? COL_ACC : COL_WELL);
+            else          _g->fillRoundRect(bx, by, bw, 13, 6, sel ? COL_ACC : COL_WELL);
             _g->setTextDatum(MC_DATUM);
-            _g->setTextColor(COL_WHITE, sel ? COL_ACC : COL_LINE);
+            _g->setTextColor(sel ? COL_BG : COL_SUB, sel ? COL_ACC : COL_WELL);
             _g->drawString(btxt, bx + bw / 2, by + 7);
         }
 
@@ -1370,14 +1503,14 @@ void DisplayUI::drawHomeFrame(float selX, float selY, bool fullPush, bool pushNo
         _g->drawString(HOME_TILES[gi].label, icx, y + 68);
     }
 
-    // 4. Bottom sleek multi-page indicator pills (y = 227, symmetrically centered at x=160)
+    // 4. Bottom minimalist page indicator matching N16R8 footer
     if (fullPush || maxY >= 226) {
-        int totalW = (HOME_PAGES - 1) * (8 + 6) + 16;
+        int totalW = (HOME_PAGES - 1) * (6 + 6) + 14;
         int px = (TFT_WIDTH / 2) - (totalW / 2);
         for (int p = 0; p < HOME_PAGES; ++p) {
             bool active = (p == _homePage);
-            int pw = active ? 16 : 8;
-            _g->fillRoundRect(px, 227, pw, 5, 2, active ? COL_ACC : COL_LINE);
+            int pw = active ? 14 : 6;
+            _g->fillRoundRect(px, 228, pw, 4, 2, active ? COL_ACC : COL_LINE);
             px += pw + 6;
         }
     }
@@ -1400,6 +1533,10 @@ void DisplayUI::drawHomeFrame(float selX, float selY, bool fullPush, bool pushNo
 }
 
 void DisplayUI::showHome(bool animate) {
+    if (_inPortrait) {
+        setPortraitMode(false);
+        animate = false;
+    }
     Screen prevScreen = _screen;
     bool fromFullVisual = (prevScreen == Screen::PLAYER || prevScreen == Screen::CLOCK_WEATHER ||
                            prevScreen == Screen::GAME_PLAY);
@@ -1480,12 +1617,12 @@ void DisplayUI::showClockWeather(uint8_t page) {
         _tft->endWrite();
     }
 
-    if (_net && _net->isConnected()) {
+    if (_net && (_net->isConnected() || _net->hasCompanion())) {
         if (!_weather.valid || (millis() - _lastWeatherReqMs) > 60000) {
             _lastWeatherReqMs = millis();
             _net->sendRequestWeather();
         }
-        if (_clockPage == 3) {
+        if (_clockPage == 3 && _net->isConnected()) {
             _lastPcReqMs = millis();
             _net->sendRequestPcStats();
         }
@@ -1574,8 +1711,19 @@ void DisplayUI::drawWeatherIcon(int cx, int cy, int wmoCode, bool isDay) {
     }
 }
 
+bool DisplayUI::isNightHourActive() const {
+    if (!_cfg.nightMode) return false;
+    time_t now = time(nullptr);
+    if (now <= 1700000000L) return false;
+    struct tm ti;
+    localtime_r(&now, &ti);
+    int hm = ti.tm_hour * 60 + ti.tm_min;
+    return (hm >= (22 * 60 + 30) || hm < (6 * 60 + 30));
+}
+
 void DisplayUI::drawClockPage() {
-    _g->fillScreen(COL_BG);
+    bool night = isNightHourActive() && (_clockPage == 0);
+    _g->fillScreen(night ? (uint16_t)0x0000 : COL_BG);
     if (_clockPage == 0) {
         drawClockMainPage();
     } else if (_clockPage == 1) {
@@ -1594,6 +1742,13 @@ void DisplayUI::drawClockMainPage() {
     _lastClockDay = -1;
     drawClockTimeOnly(true);
 
+    bool night = isNightHourActive();
+    uint16_t cardBg = night ? (uint16_t)0x0841 : COL_PANEL;
+    uint16_t cardBd = night ? (uint16_t)0x2104 : COL_LINE;
+    uint16_t txtFg  = night ? (uint16_t)0x8C51 : COL_WHITE;
+    uint16_t txtSub = night ? (uint16_t)0x528A : COL_SUB;
+    uint16_t txtDim = night ? (uint16_t)0x39E7 : COL_DIM;
+
     time_t now = time(nullptr);
     struct tm ti;
     int wx = 0, wy = 0;
@@ -1604,8 +1759,8 @@ void DisplayUI::drawClockMainPage() {
     }
 
     // Weather card (y = 144..216, subtle +/-1px minute micro-orbit)
-    _g->fillSmoothRoundRect(12 + wx, 144 + wy, TFT_WIDTH - 24, 72, 12, COL_PANEL);
-    _g->drawRoundRect(12 + wx, 144 + wy, TFT_WIDTH - 24, 72, 12, COL_LINE);
+    _g->fillSmoothRoundRect(12 + wx, 144 + wy, TFT_WIDTH - 24, 72, 12, cardBg);
+    _g->drawRoundRect(12 + wx, 144 + wy, TFT_WIDTH - 24, 72, 12, cardBd);
 
     if (_weather.valid) {
         drawWeatherIcon(42 + wx, 178 + wy, _weather.code, _weather.isDay);
@@ -1614,31 +1769,38 @@ void DisplayUI::drawClockMainPage() {
         snprintf(tbuf, sizeof(tbuf), "%.0f°C", _weather.tempC);
         _g->setFont(fontLarge());
         _g->setTextDatum(ML_DATUM);
-        _g->setTextColor(COL_WHITE, COL_PANEL);
+        _g->setTextColor(txtFg, cardBg);
         _g->drawString(tbuf, 70 + wx, 166 + wy);
 
         _g->setFont(fontSmall());
-        _g->setTextColor(COL_DIM, COL_PANEL);
+        _g->setTextColor(txtDim, cardBg);
         String cond = _weather.condition + " · " + String(_weather.humidity) + "%";
         _g->drawString(fitWidth(_g, cond, 130), 70 + wx, 194 + wy);
 
         _g->setTextDatum(MR_DATUM);
-        _g->setTextColor(COL_SUB, COL_PANEL);
+        _g->setTextColor(txtSub, cardBg);
         _g->drawString(fitWidth(_g, _weather.city, 118), TFT_WIDTH - 22 + wx, 166 + wy);
 
         char rbuf[24];
         snprintf(rbuf, sizeof(rbuf), "%d° - %d°", _weather.lo, _weather.hi);
-        _g->setTextColor(COL_DIM, COL_PANEL);
+        _g->setTextColor(txtDim, cardBg);
         _g->drawString(rbuf, TFT_WIDTH - 22 + wx, 194 + wy);
     } else {
         _g->setFont(fontSmall());
         _g->setTextDatum(MC_DATUM);
-        _g->setTextColor(COL_DIM, COL_PANEL);
+        _g->setTextColor(txtDim, cardBg);
         _g->drawString("Đang tải thời tiết...", TFT_WIDTH / 2 + wx, 180 + wy);
     }
 }
 
 void DisplayUI::drawClockTimeOnly(bool forceDate) {
+    bool night = isNightHourActive();
+    uint16_t bgCol   = night ? (uint16_t)0x0000 : COL_BG;
+    uint16_t timeCol = night ? (uint16_t)0x7800 : COL_WHITE; // Soft dark crimson at night
+    uint16_t dateCol = night ? (uint16_t)0x528A : COL_SUB;
+    uint16_t pillBg  = night ? (uint16_t)0x1082 : COL_GOLD_BG;
+    uint16_t pillFg  = night ? (uint16_t)0x630C : COL_GOLD;
+
     time_t now = time(nullptr);
     struct tm ti;
     bool validTime = (now > 1700000000L);
@@ -1652,14 +1814,14 @@ void DisplayUI::drawClockTimeOnly(bool forceDate) {
 
     if (minChanged) {
         _lastClockMin = curMin;
-        _g->fillRect(0, 10, TFT_WIDTH, 70, COL_BG);
+        _g->fillRect(0, 10, TFT_WIDTH, 70, bgCol);
         char hm[8];
         if (validTime) snprintf(hm, sizeof(hm), "%02d:%02d", ti.tm_hour, ti.tm_min);
         else strcpy(hm, "--:--");
 
         _g->setFont(fontClock());
         _g->setTextDatum(MC_DATUM);
-        _g->setTextColor(COL_WHITE, COL_BG);
+        _g->setTextColor(timeCol, bgCol);
         _g->drawString(hm, TFT_WIDTH / 2 + shiftX, 46 + shiftY);
     }
 
@@ -1667,7 +1829,7 @@ void DisplayUI::drawClockTimeOnly(bool forceDate) {
         _lastClockDay = curDay;
         int dx = shiftX / 2;
         int dy = shiftY / 2;
-        _g->fillRect(0, 82, TFT_WIDTH, 56, COL_BG);
+        _g->fillRect(0, 82, TFT_WIDTH, 56, bgCol);
         if (validTime) {
             static const char* DOW_VN[7] = {
                 "Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"
@@ -1677,7 +1839,7 @@ void DisplayUI::drawClockTimeOnly(bool forceDate) {
                      DOW_VN[ti.tm_wday % 7], ti.tm_mday, ti.tm_mon + 1, ti.tm_year + 1900);
             _g->setFont(fontSmall());
             _g->setTextDatum(MC_DATUM);
-            _g->setTextColor(COL_SUB, COL_BG);
+            _g->setTextColor(dateCol, bgCol);
             _g->drawString(dbuf, TFT_WIDTH / 2 + dx, 92 + dy);
 
             // Vietnamese Lunar Calendar Gold Pill
@@ -1693,8 +1855,8 @@ void DisplayUI::drawClockTimeOnly(bool forceDate) {
             lstr = fitWidth(_g, lstr, TFT_WIDTH - 36);
             int pw = _g->textWidth(lstr) + 22;
             int px = (TFT_WIDTH - pw) / 2 + dx;
-            _g->fillSmoothRoundRect(px, 108 + dy, pw, 22, 11, COL_GOLD_BG);
-            _g->setTextColor(COL_GOLD, COL_GOLD_BG);
+            _g->fillSmoothRoundRect(px, 108 + dy, pw, 22, 11, pillBg);
+            _g->setTextColor(pillFg, pillBg);
             _g->drawString(lstr, TFT_WIDTH / 2 + dx, 119 + dy);
         }
     }
@@ -1740,6 +1902,7 @@ void DisplayUI::drawForecastPage() {
         const ForecastDay& d = _weather.days[i];
         int y = 40 + i * 35;
         _g->fillSmoothRoundRect(132, y, TFT_WIDTH - 142, 30, 7, COL_PANEL);
+        _g->drawRoundRect(132, y, TFT_WIDTH - 142, 30, 7, COL_LINE);
 
         _g->setFont(fontSmall());
         _g->setTextDatum(ML_DATUM);
@@ -1761,7 +1924,7 @@ void DisplayUI::drawForecastPage() {
         snprintf(hiBuf, sizeof(hiBuf), "%d°", d.hi);
         snprintf(loBuf, sizeof(loBuf), "%d°", d.lo);
         _g->setTextDatum(MR_DATUM);
-        _g->setTextColor(COL_DIM, COL_PANEL);
+        _g->setTextColor(COL_SUB, COL_PANEL);
         _g->drawString(loBuf, TFT_WIDTH - 16, y + 15);
         _g->setTextColor(COL_WHITE, COL_PANEL);
         _g->drawString(hiBuf, TFT_WIDTH - 44, y + 15);
@@ -1799,7 +1962,7 @@ void DisplayUI::drawCalendarPage() {
     for (int i = 0; i < 7; ++i) {
         _g->setFont(fontSmall());
         _g->setTextDatum(MC_DATUM);
-        _g->setTextColor((i == 6) ? COL_ACC : COL_DIM, COL_BG);
+        _g->setTextColor((i == 6) ? COL_RED : COL_DIM, COL_BG);
         _g->drawString(DOW_HDR[i], 6 + i * cw + cw / 2, 42);
     }
 
@@ -1832,7 +1995,7 @@ void DisplayUI::drawCalendarPage() {
         snprintf(db, sizeof(db), "%d", d);
         _g->setFont(fontSmall());
         _g->setTextDatum(MC_DATUM);
-        uint16_t dCol = isToday ? COL_WHITE : (col == 6 || isSpecial) ? COL_ACC : COL_WHITE;
+        uint16_t dCol = isToday ? COL_BG : (col == 6 || isSpecial) ? COL_RED : COL_WHITE;
         _g->setTextColor(dCol, cellBg);
         _g->drawString(db, x + cw / 2, y + 8);
 
@@ -1840,7 +2003,7 @@ void DisplayUI::drawCalendarPage() {
         if (ld.day == 1) snprintf(lb, sizeof(lb), "%d/%d", ld.day, ld.month);
         else snprintf(lb, sizeof(lb), "%d", ld.day);
         _g->setFont(&fonts::Font0);
-        uint16_t lCol = isToday ? COL_WHITE : (ld.day == 1 || ld.day == 15) ? COL_GOLD : COL_DIM;
+        uint16_t lCol = isToday ? COL_BG : (ld.day == 1 || ld.day == 15) ? COL_GOLD : COL_DIM;
         _g->setTextColor(lCol, cellBg);
         _g->drawString(lb, x + cw / 2, y + 20);
     }
@@ -1864,7 +2027,7 @@ void DisplayUI::drawPcRing(int cx, int cy, int r, float pct, const char* label, 
     if (p < 0.0f) p = 0.0f;
     if (p > 100.0f) p = 100.0f;
 
-    uint16_t col = (p >= 85.0f) ? COL_ACC : (p >= 60.0f) ? COL_GOLD : COL_GREEN;
+    uint16_t col = (p >= 85.0f) ? COL_RED : (p >= 60.0f) ? COL_GOLD : COL_GREEN;
 
     // Clear ring area cleanly
     _g->fillRect(cx - r - 6, cy - r - 4, (r + 6) * 2, r * 2 + 44, COL_BG);
@@ -2138,13 +2301,13 @@ void DisplayUI::drawMusicVolumeBar(float dispVol, uint8_t targetVol, bool active
     // Crisp vector Speaker / Mute icon on the left of the volume slider
     const int ix = tx + 2;
     const int cy = vy + 11;
-    uint16_t icoCol = (targetVol == 0) ? COL_ACC : (activeHighlight ? COL_ACC : COL_SUB);
+    uint16_t icoCol = (targetVol == 0) ? COL_RED : (activeHighlight ? COL_ACC : COL_SUB);
     _g->fillRect(ix, cy - 3, 3, 6, icoCol);
     _g->fillTriangle(ix + 2, cy - 3, ix + 7, cy - 7, ix + 7, cy + 7, icoCol);
     _g->fillTriangle(ix + 2, cy + 3, ix + 2, cy - 3, ix + 7, cy + 7, icoCol);
     if (targetVol == 0) {
-        _g->drawLine(ix + 10, cy - 4, ix + 15, cy + 4, COL_ACC);
-        _g->drawLine(ix + 15, cy - 4, ix + 10, cy + 4, COL_ACC);
+        _g->drawLine(ix + 10, cy - 4, ix + 15, cy + 4, COL_RED);
+        _g->drawLine(ix + 15, cy - 4, ix + 10, cy + 4, COL_RED);
     } else {
         if (targetVol >= 15) {
             _g->drawLine(ix + 10, cy - 3, ix + 11, cy, icoCol);
@@ -2229,7 +2392,7 @@ void DisplayUI::drawMusicProgressAndVol(bool force, bool pushNow) {
         _g->fillRect(0, 184, TFT_WIDTH, 56, COL_BG);
 
         int bx0 = 14, bx1 = TFT_WIDTH - 14, by = 194;
-        _g->fillRoundRect(bx0, by - 2, bx1 - bx0, 5, 2, meta.isLive ? COL_ACC : COL_LINE);
+        _g->fillRoundRect(bx0, by - 2, bx1 - bx0, 5, 2, meta.isLive ? COL_RED : COL_LINE);
         if (!meta.isLive && meta.durationSec > 0) {
             float frac = (float)curSec / (float)meta.durationSec;
             if (frac > 1.0f) frac = 1.0f;
@@ -2250,7 +2413,7 @@ void DisplayUI::drawMusicProgressAndVol(bool force, bool pushNow) {
         _g->drawString(curBuf, bx0, 214);
 
         _g->setTextDatum(MR_DATUM);
-        _g->setTextColor(meta.isLive ? COL_ACC : COL_SUB, COL_BG);
+        _g->setTextColor(meta.isLive ? COL_RED : COL_SUB, COL_BG);
         _g->drawString(totBuf, bx1, 214);
 
         // Centered Play/Pause glyph
@@ -2325,40 +2488,160 @@ void DisplayUI::drawMusicSpectrum() {
 }
 
 // ============================================================================
-// VIDEO PLAYER OSD (Zero-Flicker Double-Buffered Top & Bottom Sprites)
 // ============================================================================
+// VIDEO PLAYER OSD (Zero-Flicker Double-Buffered Top & Bottom Sprites + Sleek Volume Bar)
+// ============================================================================
+static void drawCompactVolumeBar(LovyanGFX* dst, const lgfx::IFont* fnt, int x, int y, int w, int h, uint8_t vol, uint16_t bgCol) {
+    int cy = y + h / 2;
+    uint16_t barCol = (vol == 0) ? 0xFA2A : (vol <= 65) ? 0x07FE : (vol <= 88) ? COL_GOLD : 0xFA2A;
+    uint16_t icoCol = (vol == 0) ? 0xFA2A : COL_WHITE;
+
+    // Vector speaker icon on left
+    int ix = x + 6;
+    dst->fillRect(ix, cy - 2, 3, 5, icoCol);
+    dst->fillTriangle(ix + 2, cy - 2, ix + 6, cy - 6, ix + 6, cy + 6, icoCol);
+    dst->fillTriangle(ix + 2, cy + 3, ix + 2, cy - 2, ix + 6, cy + 6, icoCol);
+    if (vol == 0) {
+        dst->drawLine(ix + 9, cy - 3, ix + 13, cy + 3, 0xFA2A);
+        dst->drawLine(ix + 13, cy - 3, ix + 9, cy + 3, 0xFA2A);
+    } else {
+        if (vol >= 15) dst->drawLine(ix + 9, cy - 2, ix + 10, cy + 2, barCol);
+        if (vol >= 55) dst->drawLine(ix + 12, cy - 4, ix + 13, cy + 4, barCol);
+    }
+
+    // Percentage on right
+    char pbuf[8];
+    snprintf(pbuf, sizeof(pbuf), "%u%%", (unsigned)vol);
+    dst->setFont(fnt);
+    dst->setTextDatum(MR_DATUM);
+    dst->setTextColor(COL_WHITE, bgCol);
+    dst->drawString(pbuf, x + w - 6, cy);
+
+    // Smooth bar track + fill + indicator dot
+    int bx0 = x + 26;
+    int bx1 = x + w - 38;
+    int bw  = bx1 - bx0;
+    if (bw > 10) {
+        dst->fillRoundRect(bx0, cy - 2, bw, 5, 2, COL_LINE);
+        if (vol > 0) {
+            int fw = max(4, (bw * (int)vol) / 100);
+            dst->fillRoundRect(bx0, cy - 2, fw, 5, 2, barCol);
+            dst->fillCircle(bx0 + fw, cy, 4, COL_WHITE);
+        }
+    }
+}
+
 void DisplayUI::drawPlayerOSD(LGFX_ST7789* tft, const AVPlayer* player) {
     if (!tft || !player) return;
     const StreamMeta& meta = player->getMeta();
     if (meta.audioOnly) return;
 
-    char vbuf[20];
     uint8_t vol = player->getVolume();
-    snprintf(vbuf, sizeof(vbuf), "Âm lượng %u%%", vol);
+    int dispW = meta.portrait ? TFT_HEIGHT : TFT_WIDTH;
+    int dispH = meta.portrait ? TFT_WIDTH  : TFT_HEIGHT;
+    if (tft->width() != dispW || tft->height() != dispH) return;
 
-    // 1. Top 34px OSD strip (atomic push -> zero flicker on volume changes)
-    if (s_osdSpritesReady) {
-        s_osdTopSprite.fillSprite(COL_HUD_BG);
-        s_osdTopSprite.drawFastHLine(0, 33, TFT_WIDTH, COL_LINE);
-
-        // Video title on left of top bar
-        drawMixedText(&s_osdTopSprite, String(meta.title), 10, 16, COL_WHITE, COL_HUD_BG, TFT_WIDTH - 148, false);
-
-        // Fixed-width Volume pill on right (never shifts/ghosts when changing %)
-        const int pw = 128, ph = 24;
-        const int px = TFT_WIDTH - pw - 6;
-        const int py = 5;
-        s_osdTopSprite.fillSmoothRoundRect(px, py, pw, ph, 8, COL_PANEL);
-        s_osdTopSprite.drawRoundRect(px, py, pw, ph, 8, COL_ACC);
-        s_osdTopSprite.setFont(fontSmall());
-        s_osdTopSprite.setTextDatum(MC_DATUM);
-        s_osdTopSprite.setTextColor(COL_WHITE, COL_PANEL);
-        s_osdTopSprite.drawString(vbuf, px + pw / 2, py + ph / 2);
-
-        s_osdTopSprite.pushSprite(tft, 0, 0);
+    // 0. Dedicated Sleek Volume-Only Bar (when adjusting volume during Video or TikTok)
+    if (player->isVolumeOSDVisible() && !player->isFullOSDVisible()) {
+        constexpr int VH = 24;
+        int capW = meta.portrait ? 170 : 190;
+        int capH = 20;
+        int capX = (dispW - capW) / 2;
+        int capY = 2;
+        if (s_osdSpritesReady) {
+            s_osdTopSprite.fillSprite(TFT_BLACK);
+            s_osdTopSprite.fillSmoothRoundRect(capX, capY, capW, capH, 10, COL_HUD_BG);
+            s_osdTopSprite.drawRoundRect(capX, capY, capW, capH, 10, COL_LINE);
+            drawCompactVolumeBar(&s_osdTopSprite, fontSmall(), capX + 2, capY, capW - 4, capH, vol, COL_HUD_BG);
+            tft->startWrite();
+            tft->setClipRect(0, 0, dispW, VH);
+            s_osdTopSprite.pushSprite(tft, 0, 0);
+            tft->clearClipRect();
+            tft->endWrite();
+        } else {
+            tft->startWrite();
+            tft->fillRect(0, 0, dispW, VH, TFT_BLACK);
+            tft->fillRoundRect(capX, capY, capW, capH, 10, COL_HUD_BG);
+            tft->drawRoundRect(capX, capY, capW, capH, 10, COL_LINE);
+            drawCompactVolumeBar(tft, fontSmall(), capX + 2, capY, capW - 4, capH, vol, COL_HUD_BG);
+            tft->endWrite();
+        }
+        return;
     }
 
-    // 2. Bottom 46px Midnight Navy HUD bar (atomic push -> zero flicker)
+    // 1. Portrait 240x320 Ultra-Clean Compact TikTok OSD
+    if (meta.portrait) {
+        constexpr int PW = TFT_HEIGHT; // 240
+        constexpr int PH = TFT_WIDTH;  // 320
+        constexpr int TOP_H = 24;
+        constexpr int BOT_H = 30;
+
+        if (s_osdSpritesReady) {
+            s_osdTopSprite.fillSprite(COL_HUD_BG);
+            s_osdTopSprite.drawFastHLine(0, TOP_H - 1, PW, COL_LINE);
+            char leftHdr[24];
+            if (meta.tkTotal > 0) snprintf(leftHdr, sizeof(leftHdr), "For You %u/%u", (unsigned)meta.tkIdx, (unsigned)meta.tkTotal);
+            else if (meta.tkIdx > 0) snprintf(leftHdr, sizeof(leftHdr), "For You #%u", (unsigned)meta.tkIdx);
+            else snprintf(leftHdr, sizeof(leftHdr), "TikTok");
+            s_osdTopSprite.setFont(fontSmall());
+            s_osdTopSprite.setTextDatum(ML_DATUM);
+            s_osdTopSprite.setTextColor(0x07FE, COL_HUD_BG);
+            s_osdTopSprite.drawString(leftHdr, 8, TOP_H / 2);
+
+            drawCompactVolumeBar(&s_osdTopSprite, fontSmall(), PW - 108, 2, 104, 20, vol, COL_HUD_BG);
+
+            s_osdBotSprite.fillSprite(COL_HUD_BG);
+            s_osdBotSprite.drawFastHLine(0, 0, PW, COL_LINE);
+            String titleLine = (meta.channel[0] != '\0') ? (String(meta.channel) + " · " + String(meta.title)) : String(meta.title);
+            drawMixedText(&s_osdBotSprite, titleLine, 8, 9, COL_WHITE, COL_HUD_BG, PW - 16, false);
+
+            int cy = 23;
+            if (player->isPaused()) {
+                s_osdBotSprite.fillTriangle(8, cy - 3, 8, cy + 3, 14, cy, COL_WHITE);
+            } else {
+                s_osdBotSprite.fillRect(8, cy - 3, 2, 6, COL_WHITE);
+                s_osdBotSprite.fillRect(12, cy - 3, 2, 6, COL_WHITE);
+            }
+            uint32_t curSec = player->getElapsedSec();
+            int bx0 = 20, bx1 = PW - 8;
+            s_osdBotSprite.fillRoundRect(bx0, cy - 1, bx1 - bx0, 3, 1, COL_LINE);
+            if (meta.durationSec > 0) {
+                float frac = min(1.0f, (float)curSec / (float)meta.durationSec);
+                int ppx = bx0 + (int)((bx1 - bx0) * frac);
+                if (ppx > bx0 + 2) s_osdBotSprite.fillRoundRect(bx0, cy - 1, ppx - bx0, 3, 1, 0x07FE);
+                s_osdBotSprite.fillCircle(ppx, cy, 2, COL_WHITE);
+            }
+
+            tft->startWrite();
+            tft->setClipRect(0, 0, PW, TOP_H);
+            s_osdTopSprite.pushSprite(tft, 0, 0);
+            tft->setClipRect(0, PH - BOT_H, PW, BOT_H);
+            s_osdBotSprite.pushSprite(tft, 0, PH - BOT_H);
+            tft->clearClipRect();
+            tft->endWrite();
+        }
+        return;
+    }
+
+    // 2. Landscape Top 30px OSD strip (atomic push -> zero flicker)
+    if (s_osdSpritesReady) {
+        constexpr int TOP_H = 30;
+        s_osdTopSprite.fillSprite(COL_HUD_BG);
+        s_osdTopSprite.drawFastHLine(0, TOP_H - 1, TFT_WIDTH, COL_LINE);
+
+        drawMixedText(&s_osdTopSprite, String(meta.title), 10, 15, COL_WHITE, COL_HUD_BG, TFT_WIDTH - 144, false);
+        s_osdTopSprite.fillSmoothRoundRect(TFT_WIDTH - 134, 4, 128, 22, 8, COL_PANEL);
+        s_osdTopSprite.drawRoundRect(TFT_WIDTH - 134, 4, 128, 22, 8, COL_LINE);
+        drawCompactVolumeBar(&s_osdTopSprite, fontSmall(), TFT_WIDTH - 132, 4, 124, 22, vol, COL_PANEL);
+
+        tft->startWrite();
+        tft->setClipRect(0, 0, TFT_WIDTH, TOP_H);
+        s_osdTopSprite.pushSprite(tft, 0, 0);
+        tft->clearClipRect();
+        tft->endWrite();
+    }
+
+    // 3. Landscape Bottom 42px HUD bar (atomic push -> zero flicker)
     int32_t seekT = player->getSeekTargetSec();
     uint32_t curSec = (seekT >= 0) ? (uint32_t)seekT : player->getElapsedSec();
     char curBuf[16], totBuf[16];
@@ -2370,21 +2653,20 @@ void DisplayUI::drawPlayerOSD(LGFX_ST7789* tft, const AVPlayer* player) {
     }
 
     if (s_osdSpritesReady) {
+        constexpr int BOT_H = 42;
         s_osdBotSprite.fillSprite(COL_HUD_BG);
         s_osdBotSprite.drawFastHLine(0, 0, TFT_WIDTH, COL_LINE);
 
-        // Channel / status line on top of bottom bar
         if (meta.channel[0] != '\0') {
-            drawMixedText(&s_osdBotSprite, String(meta.channel), 10, 12, COL_DIM, COL_HUD_BG, TFT_WIDTH - 20, false);
+            drawMixedText(&s_osdBotSprite, String(meta.channel), 10, 10, COL_DIM, COL_HUD_BG, TFT_WIDTH - 20, false);
         }
 
-        // Play/Pause glyph
-        int cy = 32;
+        int cy = 29;
         if (player->isPaused()) {
-            s_osdBotSprite.fillTriangle(10, cy - 6, 10, cy + 6, 20, cy, COL_WHITE);
+            s_osdBotSprite.fillTriangle(10, cy - 5, 10, cy + 5, 19, cy, COL_WHITE);
         } else {
-            s_osdBotSprite.fillRect(10, cy - 6, 3, 12, COL_WHITE);
-            s_osdBotSprite.fillRect(16, cy - 6, 3, 12, COL_WHITE);
+            s_osdBotSprite.fillRect(10, cy - 5, 3, 10, COL_WHITE);
+            s_osdBotSprite.fillRect(16, cy - 5, 3, 10, COL_WHITE);
         }
 
         s_osdBotSprite.setFont(fontSmall());
@@ -2406,7 +2688,11 @@ void DisplayUI::drawPlayerOSD(LGFX_ST7789* tft, const AVPlayer* player) {
             s_osdBotSprite.fillCircle(px, cy, 4, COL_WHITE);
         }
 
-        s_osdBotSprite.pushSprite(tft, 0, TFT_HEIGHT - 46);
+        tft->startWrite();
+        tft->setClipRect(0, TFT_HEIGHT - BOT_H, TFT_WIDTH, BOT_H);
+        s_osdBotSprite.pushSprite(tft, 0, TFT_HEIGHT - BOT_H);
+        tft->clearClipRect();
+        tft->endWrite();
     }
 }
 
@@ -2468,7 +2754,7 @@ void DisplayUI::drawKbAnimFrame(float kx, float ky, float kw, float kh) {
     getKeyRect(_kbRow, _kbCol, tx, ty, tw, th);
     _g->setFont(fontSmall());
     _g->setTextDatum(MC_DATUM);
-    _g->setTextColor(COL_WHITE, isSearch ? COL_ACC : COL_SEL);
+    _g->setTextColor(isSearch ? COL_BG : COL_WHITE, isSearch ? COL_ACC : COL_SEL);
     _g->drawString(getKeyLabel(_kbRow, _kbCol), tx + tw / 2, ty + th / 2);
     _g->clearClipRect();
 
@@ -2555,7 +2841,7 @@ void DisplayUI::drawKeyboardSuggestBar() {
         _g->fillSmoothRoundRect(x, 63, cw, 21, 10, bg);
         if (!sel) _g->drawRoundRect(x, 63, cw, 21, 10, COL_LINE);
         _g->setTextDatum(MC_DATUM);
-        _g->setTextColor(sel ? COL_WHITE : COL_SUB, bg);
+        _g->setTextColor(sel ? COL_BG : COL_SUB, bg);
         _g->drawString(chip, x + cw / 2, 74);
 
         x += cw + 5;
@@ -2605,7 +2891,7 @@ void DisplayUI::drawKeyboardKey(uint8_t r, uint8_t c, bool selected) {
     uint16_t fg = COL_WHITE;
     if (selected) {
         bg = isSearch ? COL_ACC : COL_SEL;
-        fg = COL_WHITE;
+        fg = isSearch ? COL_BG : COL_WHITE;
     } else if (isSearch) {
         bg = COL_WELL_ACC;
         fg = COL_ACC;
@@ -2615,9 +2901,7 @@ void DisplayUI::drawKeyboardKey(uint8_t r, uint8_t c, bool selected) {
     }
 
     _g->fillSmoothRoundRect(x, y, w, h, 6, bg);
-    if (selected) {
-        _g->drawRoundRect(x, y, w, h, 6, COL_ACC);
-    }
+    _g->drawRoundRect(x, y, w, h, 6, selected ? COL_ACC : COL_LINE);
 
     _g->setFont(fontSmall());
     _g->setTextDatum(MC_DATUM);
@@ -2792,7 +3076,17 @@ void DisplayUI::drawAnimatedListFrame(float curSel, float curScr, bool isFinal) 
     _g->fillRect(0, dirtyTop, dirtyW, dirtyBot - dirtyTop, listBg);
     _g->setClipRect(0, dirtyTop, dirtyW, dirtyBot - dirtyTop);
 
-    // 1. Draw gliding selection pill + accent bar
+    // 1. Draw unselected card outlines on LILY_SCAN, then gliding selection pill
+    if (isLilyScan) {
+        int f0 = max(0, (int)floorf(curScr));
+        int l0 = min(total - 1, (int)ceilf(curScr) + vis);
+        for (int idx = f0; idx <= l0; ++idx) {
+            int cy = y0 + (int)roundf(((float)idx - curScr) * (float)rh);
+            if (cy + 38 <= dirtyTop || cy >= dirtyBot) continue;
+            _g->fillRoundRect(6, cy, TFT_WIDTH - 16, 36, 8, LILY_CARD_BG);
+            _g->drawRoundRect(6, cy, TFT_WIDTH - 16, 36, 8, LILY_CARD_BORDER);
+        }
+    }
     _g->fillRoundRect(6, hy, TFT_WIDTH - 16, 36, 8, listSel);
     if (isLilyScan) {
         _g->drawRoundRect(6, hy, TFT_WIDTH - 16, 36, 8, listAccent);
@@ -2815,9 +3109,10 @@ void DisplayUI::drawAnimatedListFrame(float curSel, float curScr, bool isFinal) 
         uint16_t subCol   = blend565(isLilyScan ? LILY_TEXT_MUTED : COL_DIM, isLilyScan ? LILY_TEXT_SUB  : COL_SUB,   pAlpha);
 
         // Exact background color directly behind each text baseline (fast write-only VLW blending!)
-        uint16_t midBg   = (y + 18 >= hy + 2 && y + 18 < hy + 34) ? listSel : listBg;
-        uint16_t titleBg = (y + 10 >= hy + 2 && y + 10 < hy + 34) ? listSel : listBg;
-        uint16_t chanBg  = (y + 27 >= hy + 2 && y + 27 < hy + 34) ? listSel : listBg;
+        uint16_t rowBaseBg = isLilyScan ? LILY_CARD_BG : listBg;
+        uint16_t midBg   = (y + 18 >= hy + 2 && y + 18 < hy + 34) ? listSel : rowBaseBg;
+        uint16_t titleBg = (y + 10 >= hy + 2 && y + 10 < hy + 34) ? listSel : rowBaseBg;
+        uint16_t chanBg  = (y + 27 >= hy + 2 && y + 27 < hy + 34) ? listSel : rowBaseBg;
 
         if (_screen == Screen::SUGGESTIONS) {
             _g->fillCircle(24, y + 18, 11, selected ? COL_WELL_ACC : COL_PANEL);
@@ -2829,18 +3124,14 @@ void DisplayUI::drawAnimatedListFrame(float curSel, float curScr, bool isFinal) 
             _g->setFont(fontSmall());
             _g->setTextDatum(ML_DATUM);
             _g->setTextColor(titleCol, midBg);
-            _g->drawString(QUICK_TOPICS[idx], 44, y + 18);
+            _g->drawString(fitWidth(_g, String(QUICK_TOPICS[idx]), TFT_WIDTH - 58), 44, y + 18);
         } else if (_screen == Screen::GAMES_MENU) {
             GameId gid = (GameId)idx;
             _g->fillCircle(26, y + 18, 12, selected ? COL_WELL_ACC : COL_PANEL);
             drawGridIcon("game", 26, y + 18, titleCol);
             _g->setFont(fontSmall());
-            _g->setTextDatum(ML_DATUM);
-            _g->setTextColor(titleCol, titleBg);
-            _g->drawString(MiniGames::getGameTitle(gid), 46, y + 11);
-            _g->setTextColor(subCol, chanBg);
-            _g->drawString(MiniGames::getGameSubtitle(gid), 46, y + 27);
             uint32_t best = _games.getBestScore(gid);
+            int rightEdge = TFT_WIDTH - 16;
             if (best > 0) {
                 char bbuf[16];
                 snprintf(bbuf, sizeof(bbuf), "Cao %lu", (unsigned long)best);
@@ -2849,9 +3140,16 @@ void DisplayUI::drawAnimatedListFrame(float curSel, float curScr, bool isFinal) 
                 uint16_t pbg = selected ? COL_ACC : COL_PANEL;
                 _g->fillRoundRect(bx, y + 8, bw, 20, 10, pbg);
                 _g->setTextDatum(MC_DATUM);
-                _g->setTextColor(selected ? COL_WHITE : COL_GOLD, pbg);
+                _g->setTextColor(selected ? COL_BG : COL_GOLD, pbg);
                 _g->drawString(bbuf, bx + bw / 2, y + 18);
+                rightEdge = bx - 6;
             }
+            int maxTxtW = max(60, rightEdge - 46);
+            _g->setTextDatum(ML_DATUM);
+            _g->setTextColor(titleCol, titleBg);
+            _g->drawString(fitWidth(_g, String(MiniGames::getGameTitle(gid)), maxTxtW), 46, y + 11);
+            _g->setTextColor(subCol, chanBg);
+            _g->drawString(fitWidth(_g, String(MiniGames::getGameSubtitle(gid)), maxTxtW), 46, y + 27);
         } else if (_screen == Screen::PC_APPS) {
             const PcAppItem& a = _pcApps[idx];
             bool isUrl = (a.kind == "url");
@@ -2867,7 +3165,7 @@ void DisplayUI::drawAnimatedListFrame(float curSel, float curScr, bool isFinal) 
             int pw = _g->textWidth(pillTxt) + 14;
             int px = TFT_WIDTH - 14 - pw;
             uint16_t pbg = a.running ? COL_GREEN : (selected ? COL_ACC : COL_PANEL);
-            uint16_t pfg = a.running ? COL_BG : (selected ? COL_WHITE : COL_SUB);
+            uint16_t pfg = (a.running || selected) ? COL_BG : COL_SUB;
             _g->fillRoundRect(px, y + 8, pw, 20, 10, pbg);
             _g->setTextDatum(MC_DATUM);
             _g->setTextColor(pfg, pbg);
@@ -2884,28 +3182,24 @@ void DisplayUI::drawAnimatedListFrame(float curSel, float curScr, bool isFinal) 
             _g->fillCircle(26, y + 18, 12, selected ? COL_WELL_ACC : COL_PANEL);
             drawGridIcon("ctrl", 26, y + 18, titleCol);
             _g->setFont(fontSmall());
-            _g->setTextDatum(ML_DATUM);
-            _g->setTextColor(titleCol, midBg);
-            _g->drawString(q.label, 46, y + 18);
-
-            _g->setFont(&fonts::Font0);
-            int pw = _g->textWidth(q.badge) + 12;
+            String bTxt = fitWidth(_g, q.badge, 76);
+            int pw = _g->textWidth(bTxt) + 14;
             int px = TFT_WIDTH - 14 - pw;
             uint16_t pbg = selected ? COL_ACC : COL_PANEL;
-            _g->fillRoundRect(px, y + 9, pw, 18, 9, pbg);
+            _g->fillRoundRect(px, y + 8, pw, 20, 10, pbg);
             _g->setTextDatum(MC_DATUM);
-            _g->setTextColor(selected ? COL_WHITE : COL_GOLD, pbg);
-            _g->drawString(q.badge, px + pw / 2, y + 18);
+            _g->setTextColor(selected ? COL_BG : COL_GOLD, pbg);
+            _g->drawString(bTxt, px + pw / 2, y + 18);
+
+            _g->setTextDatum(ML_DATUM);
+            _g->setTextColor(titleCol, midBg);
+            _g->drawString(fitWidth(_g, q.label, max(60, px - 52)), 46, y + 18);
         } else if (_screen == Screen::SETTINGS) {
             const char* label = "";
             String val = "";
             bool isAction = false;
             getSettingLabelVal(idx, label, val, isAction);
             _g->setFont(fontSmall());
-            _g->setTextDatum(ML_DATUM);
-            _g->setTextColor(titleCol, midBg);
-            _g->drawString(label, 16, y + 18);
-
             String pillTxt = isAction ? val : ("< " + val + " >");
             pillTxt = fitWidth(_g, pillTxt, 148);
             int pw = _g->textWidth(pillTxt) + 16;
@@ -2913,8 +3207,12 @@ void DisplayUI::drawAnimatedListFrame(float curSel, float curScr, bool isFinal) 
             uint16_t pbg = selected ? COL_ACC : COL_PANEL;
             _g->fillRoundRect(px, y + 6, pw, 24, 12, pbg);
             _g->setTextDatum(MC_DATUM);
-            _g->setTextColor(selected ? COL_WHITE : COL_SUB, pbg);
+            _g->setTextColor(selected ? COL_BG : COL_SUB, pbg);
             _g->drawString(pillTxt, px + pw / 2, y + 18);
+
+            _g->setTextDatum(ML_DATUM);
+            _g->setTextColor(titleCol, midBg);
+            _g->drawString(fitWidth(_g, String(label), max(60, px - 22)), 16, y + 18);
         } else if (_screen == Screen::LILY_SCAN && _lily) {
             drawLilyScanRowAt(idx, y, titleCol, subCol, titleBg, chanBg, listSel, selected, false);
         } else {
@@ -2926,13 +3224,14 @@ void DisplayUI::drawAnimatedListFrame(float curSel, float curScr, bool isFinal) 
                 drawGridIcon("radio", 24, y + 18, titleCol);
                 xText = 42;
                 if (it.duration.length() > 0) {
-                    _g->setFont(&fonts::Font0);
-                    int dw = _g->textWidth(it.duration) + 10;
+                    _g->setFont(fontSmall());
+                    String dTxt = fitWidth(_g, it.duration, 76);
+                    int dw = _g->textWidth(dTxt) + 12;
                     int dx = TFT_WIDTH - 14 - dw;
-                    _g->fillRoundRect(dx, y + 5, dw, 14, 4, COL_ACC);
+                    _g->fillRoundRect(dx, y + 3, dw, 18, 5, COL_RED);
                     _g->setTextDatum(MC_DATUM);
-                    _g->setTextColor(COL_WHITE, COL_ACC);
-                    _g->drawString(it.duration, dx + dw / 2, y + 12);
+                    _g->setTextColor(COL_WHITE, COL_RED);
+                    _g->drawString(dTxt, dx + dw / 2, y + 12);
                     rightLimit = dx - 6;
                 }
             } else {
@@ -3080,7 +3379,7 @@ void DisplayUI::drawTopicRow(int idx, bool selected) {
     _g->setFont(fontSmall());
     _g->setTextDatum(ML_DATUM);
     _g->setTextColor(selected ? COL_WHITE : COL_SUB, bg);
-    _g->drawString(QUICK_TOPICS[idx], 44, y + 18);
+    _g->drawString(fitWidth(_g, String(QUICK_TOPICS[idx]), TFT_WIDTH - 58), 44, y + 18);
 }
 
 void DisplayUI::showSearchResults(const String& query, const std::vector<VideoItem>& items) {
@@ -3189,13 +3488,14 @@ void DisplayUI::drawListRow(int idx, bool selected) {
         xText = 42;
 
         if (it.duration.length() > 0) {
-            _g->setFont(&fonts::Font0);
-            int dw = _g->textWidth(it.duration) + 10;
+            _g->setFont(fontSmall());
+            String dTxt = fitWidth(_g, it.duration, 76);
+            int dw = _g->textWidth(dTxt) + 12;
             int dx = TFT_WIDTH - 14 - dw;
-            _g->fillSmoothRoundRect(dx, y + 5, dw, 14, 4, COL_ACC);
+            _g->fillSmoothRoundRect(dx, y + 3, dw, 18, 5, COL_RED);
             _g->setTextDatum(MC_DATUM);
-            _g->setTextColor(COL_WHITE, COL_ACC);
-            _g->drawString(it.duration, dx + dw / 2, y + 12);
+            _g->setTextColor(COL_WHITE, COL_RED);
+            _g->drawString(dTxt, dx + dw / 2, y + 12);
             rightLimit = dx - 6;
         }
     } else {
@@ -3251,8 +3551,13 @@ void DisplayUI::showGamesMenu() {
     _screen = Screen::GAMES_MENU;
     _screenEnterMs = millis();
     cancelAllAnims();
-    if (_gameSel < 0 || _gameSel >= (int)GameId::COUNT) _gameSel = 0;
-    startListAnim(_gameSel, 0, true);
+    int n = (int)GameId::COUNT;
+    if (_gameSel < 0 || _gameSel >= n) _gameSel = 0;
+    if (_gameSel < _gameScroll) _gameScroll = _gameSel;
+    if (_gameSel >= _gameScroll + 5) _gameScroll = _gameSel - 4;
+    if (_gameScroll > max(0, n - 5)) _gameScroll = max(0, n - 5);
+    if (_gameScroll < 0) _gameScroll = 0;
+    startListAnim(_gameSel, _gameScroll, true);
     if (needScrub) scrubLcdRetention();
     drawGamesMenuAll();
     startScreenSlide(1);
@@ -3260,20 +3565,26 @@ void DisplayUI::showGamesMenu() {
 
 void DisplayUI::drawGamesMenuAll() {
     _g->fillScreen(COL_BG);
+    int n = (int)GameId::COUNT;
     char cnt[12];
-    snprintf(cnt, sizeof(cnt), "%d/%d", _gameSel + 1, (int)GameId::COUNT);
+    snprintf(cnt, sizeof(cnt), "%d/%d", _gameSel + 1, n);
     drawHeader("Trò chơi", cnt, false, true);
-    for (int i = 0; i < (int)GameId::COUNT; ++i) {
-        drawGamesMenuRow(i, i == _gameSel);
+    const int vis = 5;
+    for (int i = 0; i < vis && (_gameScroll + i) < n; ++i) {
+        int idx = _gameScroll + i;
+        drawGamesMenuRow(idx, idx == _gameSel);
     }
+    drawScrollbar(34, vis * 40, _gameScroll, vis, n);
 }
 
 void DisplayUI::drawGamesMenuRow(int idx, bool selected) {
-    int y = 34 + idx * 40;
+    int slot = idx - _gameScroll;
+    if (slot < 0 || slot >= 5) return;
+    int y = 34 + slot * 40;
     uint16_t bg = selected ? COL_SEL : COL_BG;
     GameId gid = (GameId)idx;
 
-    _g->fillRect(0, y, TFT_WIDTH, 38, COL_BG);
+    _g->fillRect(0, y, TFT_WIDTH - 6, 38, COL_BG);
     if (selected) {
         _g->fillSmoothRoundRect(6, y, TFT_WIDTH - 16, 36, 8, COL_SEL);
         _g->fillSmoothRoundRect(6, y + 6, 3, 24, 1, COL_ACC);
@@ -3281,14 +3592,8 @@ void DisplayUI::drawGamesMenuRow(int idx, bool selected) {
     _g->fillCircle(26, y + 18, 12, selected ? COL_WELL_ACC : COL_PANEL);
     drawGridIcon("game", 26, y + 18, selected ? COL_WHITE : COL_DIM);
 
-    _g->setFont(fontSmall());
-    _g->setTextDatum(ML_DATUM);
-    _g->setTextColor(selected ? COL_WHITE : COL_SUB, bg);
-    _g->drawString(MiniGames::getGameTitle(gid), 46, y + 11);
-    _g->setTextColor(selected ? COL_SUB : COL_DIM, bg);
-    _g->drawString(fitWidth(_g, String(MiniGames::getGameSubtitle(gid)), 186), 46, y + 27);
-
     uint32_t best = _games.getBestScore(gid);
+    int rightEdge = TFT_WIDTH - 16;
     if (best > 0) {
         char bbuf[16];
         snprintf(bbuf, sizeof(bbuf), "Cao %lu", (unsigned long)best);
@@ -3297,9 +3602,18 @@ void DisplayUI::drawGamesMenuRow(int idx, bool selected) {
         uint16_t pbg = selected ? COL_ACC : COL_PANEL;
         _g->fillSmoothRoundRect(bx, y + 8, bw, 20, 10, pbg);
         _g->setTextDatum(MC_DATUM);
-        _g->setTextColor(selected ? COL_WHITE : COL_GOLD, pbg);
+        _g->setTextColor(selected ? COL_BG : COL_GOLD, pbg);
         _g->drawString(bbuf, bx + bw / 2, y + 18);
+        rightEdge = bx - 6;
     }
+
+    int maxTxtW = max(60, rightEdge - 46);
+    _g->setFont(fontSmall());
+    _g->setTextDatum(ML_DATUM);
+    _g->setTextColor(selected ? COL_WHITE : COL_SUB, bg);
+    _g->drawString(fitWidth(_g, String(MiniGames::getGameTitle(gid)), maxTxtW), 46, y + 11);
+    _g->setTextColor(selected ? COL_SUB : COL_DIM, bg);
+    _g->drawString(fitWidth(_g, String(MiniGames::getGameSubtitle(gid)), maxTxtW), 46, y + 27);
 }
 
 // ============================================================================
@@ -3485,7 +3799,7 @@ void DisplayUI::drawPcAppRow(int idx, bool selected) {
     int pw = _g->textWidth(pillTxt) + 14;
     int px = TFT_WIDTH - 14 - pw;
     uint16_t pbg = a.running ? COL_GREEN : (selected ? COL_ACC : COL_PANEL);
-    uint16_t pfg = a.running ? COL_BG : (selected ? COL_WHITE : COL_SUB);
+    uint16_t pfg = (a.running || selected) ? COL_BG : COL_SUB;
     _g->fillSmoothRoundRect(px, y + 8, pw, 20, 10, pbg);
     _g->setTextDatum(MC_DATUM);
     _g->setTextColor(pfg, pbg);
@@ -3551,18 +3865,18 @@ void DisplayUI::drawPcShortcutRow(int idx, bool selected) {
     drawGridIcon("ctrl", 26, y + 18, selected ? COL_WHITE : COL_DIM);
 
     _g->setFont(fontSmall());
-    _g->setTextDatum(ML_DATUM);
-    _g->setTextColor(selected ? COL_WHITE : COL_SUB, bg);
-    _g->drawString(q.label, 46, y + 18);
-
-    _g->setFont(&fonts::Font0);
-    int pw = _g->textWidth(q.badge) + 12;
+    String bTxt = fitWidth(_g, q.badge, 76);
+    int pw = _g->textWidth(bTxt) + 14;
     int px = TFT_WIDTH - 14 - pw;
     uint16_t pbg = selected ? COL_ACC : COL_PANEL;
-    _g->fillSmoothRoundRect(px, y + 9, pw, 18, 9, pbg);
+    _g->fillSmoothRoundRect(px, y + 8, pw, 20, 10, pbg);
     _g->setTextDatum(MC_DATUM);
-    _g->setTextColor(selected ? COL_WHITE : COL_GOLD, pbg);
-    _g->drawString(q.badge, px + pw / 2, y + 18);
+    _g->setTextColor(selected ? COL_BG : COL_GOLD, pbg);
+    _g->drawString(bTxt, px + pw / 2, y + 18);
+
+    _g->setTextDatum(ML_DATUM);
+    _g->setTextColor(selected ? COL_WHITE : COL_SUB, bg);
+    _g->drawString(fitWidth(_g, q.label, max(60, px - 52)), 46, y + 18);
 }
 
 // ============================================================================
@@ -3606,10 +3920,26 @@ void DisplayUI::getSettingLabelVal(int idx, const char*& label, String& val, boo
         case 5: label = "Độ sáng";           val = String((_cfg.brightness * 100) / 255) + "%"; break;
         case 6: label = "Âm lượng";          val = String(_cfg.volume) + "%"; break;
         case 7: label = "Xoay màn hình";     val = (_cfg.rotation == 3) ? "180°" : "0°"; break;
-        case 8: label = "Thời tiết";         val = _cfg.city; break;
-        case 9: label = "Mật khẩu Web";      val = _cfg.webPassOn ? _cfg.webPassword : "Tắt"; break;
-        case 10: label = "VCOM màn hình";    val = String(_cfg.vcom); break;
-        case 11:
+        case 8: {
+            static const char* const TK_DEGS[4] = {"0°", "90°", "180°", "270°"};
+            label = "Xoay TikTok";
+            val = TK_DEGS[_cfg.tiktokRotation & 3];
+            break;
+        }
+        case 9: label = "Thời tiết";         val = _cfg.city; break;
+        case 10: label = "Mật khẩu Web";     val = _cfg.webPassOn ? _cfg.webPassword : "Tắt"; break;
+        case 11: label = "VCOM màn hình";    val = String(_cfg.vcom); break;
+        case 12: label = "Chế độ đêm";       val = _cfg.nightMode ? "Bật (22:30)" : "Tắt"; break;
+        case 13: {
+            label = "Hẹn giờ ngủ";
+            if (_cfg.sleepTimerMin == 0 || _sleepExpireMs == 0) val = "Tắt";
+            else {
+                int32_t remS = (int32_t)(_sleepExpireMs - millis()) / 1000;
+                val = (remS > 60) ? (String((remS + 59) / 60) + "p") : (String(max(1, (int)remS)) + "s");
+            }
+            break;
+        }
+        case 14:
             label = "Cài đặt Wi-Fi";
             val = "Mở AP";
             isAction = true;
@@ -3635,12 +3965,8 @@ void DisplayUI::drawSettingsRow(int idx, bool selected) {
     bool isAction = false;
     getSettingLabelVal(idx, label, val, isAction);
 
-    _g->setFont(fontSmall());
-    _g->setTextDatum(ML_DATUM);
-    _g->setTextColor(selected ? COL_WHITE : COL_SUB, bg);
-    _g->drawString(label, 16, y + 18);
-
     // Value pill on right
+    _g->setFont(fontSmall());
     String pillTxt = isAction ? val : ("< " + val + " >");
     pillTxt = fitWidth(_g, pillTxt, 148);
     int pw = _g->textWidth(pillTxt) + 16;
@@ -3648,17 +3974,49 @@ void DisplayUI::drawSettingsRow(int idx, bool selected) {
     uint16_t pbg = selected ? COL_ACC : COL_PANEL;
     _g->fillSmoothRoundRect(px, y + 6, pw, 24, 12, pbg);
     _g->setTextDatum(MC_DATUM);
-    _g->setTextColor(selected ? COL_WHITE : COL_SUB, pbg);
+    _g->setTextColor(selected ? COL_BG : COL_SUB, pbg);
     _g->drawString(pillTxt, px + pw / 2, y + 18);
+
+    _g->setTextDatum(ML_DATUM);
+    _g->setTextColor(selected ? COL_WHITE : COL_SUB, bg);
+    _g->drawString(fitWidth(_g, String(label), max(60, px - 22)), 16, y + 18);
 }
 
 void DisplayUI::adjustSetting(int idx, int dir) {
     _listAnimating = false;
-    if (idx == 11) {
+    if (idx == 14) {
         if (_wifiPortalCb) _wifiPortalCb();
         return;
     }
-    if (idx == 10) {
+    if (idx == 12) {
+        _cfg.nightMode = !_cfg.nightMode;
+        Preferences np;
+        np.begin("ytplayer", false);
+        np.putBool("night_mode", _cfg.nightMode);
+        np.end();
+        drawSettingsRow(idx, true);
+        int slot = idx - _setScroll;
+        presentRect(0, 34 + slot * 40, TFT_WIDTH, 40);
+        return;
+    }
+    if (idx == 13) {
+        static const uint8_t SLEEP_MINS[4] = {0, 15, 30, 60};
+        int cur = (_cfg.sleepTimerMin == 15) ? 1 : (_cfg.sleepTimerMin == 30) ? 2 : (_cfg.sleepTimerMin == 60) ? 3 : 0;
+        cur = (cur + dir + 4) % 4;
+        _cfg.sleepTimerMin = SLEEP_MINS[cur];
+        if (_cfg.sleepTimerMin > 0) {
+            _sleepExpireMs = millis() + (uint32_t)_cfg.sleepTimerMin * 60000UL;
+            _sleepStartVol = _player ? _player->getVolume() : _cfg.volume;
+            _lastSleepFadeMs = 0;
+        } else {
+            _sleepExpireMs = 0;
+        }
+        drawSettingsRow(idx, true);
+        int slot = idx - _setScroll;
+        presentRect(0, 34 + slot * 40, TFT_WIDTH, 40);
+        return;
+    }
+    if (idx == 11) {
         int v = (int)_cfg.vcom + dir;
         if (v < 8) v = 54;
         if (v > 54) v = 8;
@@ -3745,7 +4103,17 @@ void DisplayUI::adjustSetting(int idx, int dir) {
             }
             doc["rotation"] = _cfg.rotation;
             break;
-        case 8: {
+        case 8:
+            _cfg.tiktokRotation = (uint8_t)((_cfg.tiktokRotation + dir + 4) & 3);
+            {
+                Preferences rp;
+                rp.begin("ytplayer", false);
+                rp.putUChar("tk_rot", _cfg.tiktokRotation);
+                rp.end();
+            }
+            doc["tiktok_rotation"] = _cfg.tiktokRotation;
+            break;
+        case 9: {
             int cur = 0;
             for (int i = 0; i < CITY_COUNT; ++i) {
                 if (_cfg.city == CITY_LIST[i]) { cur = i; break; }
@@ -3756,7 +4124,7 @@ void DisplayUI::adjustSetting(int idx, int dir) {
             doc["city"] = _cfg.city;
             break;
         }
-        case 9:
+        case 10:
             _cfg.webPassOn = !_cfg.webPassOn;
             doc["web_pass_on"] = _cfg.webPassOn;
             break;
@@ -3825,6 +4193,7 @@ static void formatIntervalDays(uint16_t days, char* out, size_t outSize) {
 }
 
 int DisplayUI::getLilyScanRowCount() const {
+    if (_lilyModePicker) return 2;
     if (!_lily) return 0;
     int c = (int)_lily->getDevices().size();
     if (_lily->getSavedIp().length() > 0) c += 1;
@@ -3836,17 +4205,13 @@ void DisplayUI::showLilyScan() {
     _screen = Screen::LILY_SCAN;
     _screenEnterMs = millis();
     cancelAllAnims();
+    _lilyModePicker = true;
     _lilyScanSel = 0;
     _lilyScanScroll = 0;
     _lilyScanEmptyHintDrawn = false;
-    if (_lily) {
-        _lily->startScan();
-        _lilyScanLastCnt = _lily->getDevices().size();
-    } else {
-        _lilyScanLastCnt = 0;
-    }
-    int total = getLilyScanRowCount();
-    if (total > 0) startListAnim(0, 0, true);
+    if (_lily) _lily->stopScan();
+    _lilyScanLastCnt = 0;
+    startListAnim(0, 0, true);
     if (needScrub) scrubLcdRetention();
     drawLilyScanAll();
     startScreenSlide(1);
@@ -3858,7 +4223,7 @@ void DisplayUI::drawLilyScanAll() {
     char cnt[16];
     if (total > 0) snprintf(cnt, sizeof(cnt), "%d/%d", _lilyScanSel + 1, total);
     else           snprintf(cnt, sizeof(cnt), "Quét...");
-    drawHeader("Kết nối LilyGO", cnt, false, true);
+    drawHeader(_lilyModePicker ? "LilyGO / HSK 1-9" : "Kết nối LilyGO", cnt, false, true);
 
     if (total == 0) {
         bool waited = (_lily && (millis() - _lily->getScanStartMs() >= 1800UL));
@@ -3873,7 +4238,7 @@ void DisplayUI::drawLilyScanAll() {
             int idx = _lilyScanScroll + i;
             drawLilyScanRow(idx, idx == _lilyScanSel);
         }
-        drawScrollbar(34, vis * 40, _lilyScanScroll, vis, total);
+        if (!_lilyModePicker) drawScrollbar(34, vis * 40, _lilyScanScroll, vis, total);
     }
 
     // Footer bar (y=212..239) using crisp 14px Vietnamese font
@@ -3884,37 +4249,69 @@ void DisplayUI::drawLilyScanAll() {
 
     int x = 14;
     _g->setTextColor(LILY_CYAN, LILY_BAR_BOT);
-    _g->drawString("OK: Kết nối", x, 226);
-    x += _g->textWidth("OK: Kết nối") + 16;
+    _g->drawString(_lilyModePicker ? "OK: Chọn" : "OK: Kết nối", x, 226);
+    x += _g->textWidth(_lilyModePicker ? "OK: Chọn" : "OK: Kết nối") + 16;
 
-    drawDpadArrow(_g, x + 4, 226, 'R', LILY_WARM);
-    _g->setTextColor(LILY_WARM, LILY_BAR_BOT);
-    _g->drawString("Quét lại", x + 11, 226);
+    if (!_lilyModePicker) {
+        drawDpadArrow(_g, x + 4, 226, 'R', LILY_WARM);
+        _g->setTextColor(LILY_WARM, LILY_BAR_BOT);
+        _g->drawString("Quét lại", x + 11, 226);
+    }
 
     _g->setTextDatum(MR_DATUM);
     _g->setTextColor(LILY_TEXT_SUB, LILY_BAR_BOT);
-    _g->drawString("Back: Thoát", TFT_WIDTH - 14, 226);
+    _g->drawString(_lilyModePicker ? "Back: Trang chủ" : "Back: Quay lại", TFT_WIDTH - 14, 226);
 }
 
 void DisplayUI::drawLilyScanRowAt(int idx, int y, uint16_t titleCol, uint16_t subCol,
                                   uint16_t titleBg, uint16_t chanBg, uint16_t pillBg, bool selected, bool smooth) {
+    if (_lilyModePicker) {
+        _g->fillCircle(26, y + 18, 12, selected ? COL_WELL_ACC : LILY_BOX_BG);
+        drawGridIcon(idx == 0 ? "pc" : "star", 26, y + 18,
+                     selected ? LILY_TEXT_MAIN : (idx == 0 ? LILY_GRN : LILY_YEL));
+        const char* badge = (idx == 0) ? "LilyGO" : "N16R8";
+        _g->setFont(fontSmall());
+        int pw = _g->textWidth(badge) + 14;
+        int px = TFT_WIDTH - 14 - pw;
+        uint16_t pbg = selected ? LILY_CYAN : LILY_BOX_BG;
+        uint16_t pfg = selected ? (uint16_t)0x0000 : (idx == 0 ? LILY_GRN : LILY_YEL);
+        if (smooth) _g->fillSmoothRoundRect(px, y + 7, pw, 22, 10, pbg);
+        else        _g->fillRoundRect(px, y + 7, pw, 22, 10, pbg);
+        _g->setTextDatum(MC_DATUM);
+        _g->setTextColor(pfg, pbg);
+        _g->drawString(badge, px + pw / 2, y + 18);
+
+        int maxW = px - 52;
+        _g->setTextDatum(ML_DATUM);
+        _g->setTextColor(titleCol, titleBg);
+        _g->drawString(fitWidth(_g, String(idx == 0 ? "Ghép nối LilyGO" : "Kho HSK 1-9 (N16R8)"), maxW), 46, y + 11);
+        _g->setTextColor(subCol, chanBg);
+        String subTxt = (idx == 0)
+            ? String("Quét & chiếu màn hình LilyGO T-Display S3")
+            : ((_net && _net->hasCompanion())
+                ? ("11.504 từ HSK 1-9 • " + _net->getCompanionIp())
+                : String("11.504 từ vựng HSK 1-9 (tự tìm N16R8)"));
+        _g->drawString(fitWidth(_g, subTxt, maxW), 46, y + 27);
+        (void)pillBg;
+        return;
+    }
     if (!_lily) return;
     bool hasSaved = (_lily->getSavedIp().length() > 0);
     if (hasSaved && idx == 0) {
-        _g->fillCircle(26, y + 18, 12, selected ? LILY_CARD_BG : 0x2944);
+        _g->fillCircle(26, y + 18, 12, selected ? COL_WELL_ACC : LILY_BOX_BG);
         drawGridIcon("star", 26, y + 18, selected ? LILY_TEXT_MAIN : LILY_YEL);
-        _g->setFont(fontSmall());
-        _g->setTextDatum(ML_DATUM);
-        _g->setTextColor(titleCol, titleBg);
-        _g->drawString("Nối nhanh (IP đã lưu)", 46, y + 11);
-        _g->setTextColor(subCol, chanBg);
-        _g->drawString(_lily->getSavedIp(), 46, y + 27);
-
         const char* badge = "1 chạm";
+        _g->setFont(fontSmall());
         int pw = _g->textWidth(badge) + 14;
         int px = TFT_WIDTH - 14 - pw;
-        uint16_t pbg = selected ? LILY_CYAN : LILY_CARD_BG;
-        uint16_t pfg = selected ? LILY_BAR_TOP : LILY_YEL;
+        int maxW = px - 52;
+        _g->setTextDatum(ML_DATUM);
+        _g->setTextColor(titleCol, titleBg);
+        _g->drawString(fitWidth(_g, String("Nối nhanh (IP đã lưu)"), maxW), 46, y + 11);
+        _g->setTextColor(subCol, chanBg);
+        _g->drawString(fitWidth(_g, _lily->getSavedIp(), maxW), 46, y + 27);
+        uint16_t pbg = selected ? LILY_CYAN : LILY_BOX_BG;
+        uint16_t pfg = selected ? (uint16_t)0x0000 : LILY_YEL;
         if (smooth) _g->fillSmoothRoundRect(px, y + 7, pw, 22, 10, pbg);
         else        _g->fillRoundRect(px, y + 7, pw, 22, 10, pbg);
         _g->setTextDatum(MC_DATUM);
@@ -3925,7 +4322,7 @@ void DisplayUI::drawLilyScanRowAt(int idx, int y, uint16_t titleCol, uint16_t su
         const auto& devs = _lily->getDevices();
         if (devIdx < 0 || devIdx >= (int)devs.size()) return;
         const auto& d = devs[devIdx];
-        _g->fillCircle(26, y + 18, 12, selected ? LILY_CARD_BG : 0x0A42);
+        _g->fillCircle(26, y + 18, 12, selected ? COL_WELL_ACC : LILY_BOX_BG);
         drawGridIcon("pc", 26, y + 18, selected ? LILY_TEXT_MAIN : LILY_GRN);
 
         char batStr[16];
@@ -3934,8 +4331,8 @@ void DisplayUI::drawLilyScanRowAt(int idx, int y, uint16_t titleCol, uint16_t su
         _g->setFont(fontSmall());
         int pw = _g->textWidth(batStr) + 14;
         int px = TFT_WIDTH - 14 - pw;
-        uint16_t pbg = selected ? LILY_CYAN : LILY_CARD_BG;
-        uint16_t pfg = selected ? LILY_BAR_TOP : (d.usb ? LILY_CYAN : (d.bat <= 20 ? LILY_RED : LILY_GRN));
+        uint16_t pbg = selected ? LILY_CYAN : LILY_BOX_BG;
+        uint16_t pfg = selected ? (uint16_t)0x0000 : (d.usb ? LILY_CYAN : (d.bat <= 20 ? LILY_RED : LILY_GRN));
         if (smooth) _g->fillSmoothRoundRect(px, y + 7, pw, 22, 10, pbg);
         else        _g->fillRoundRect(px, y + 7, pw, 22, 10, pbg);
         _g->setTextDatum(MC_DATUM);
@@ -3959,13 +4356,11 @@ void DisplayUI::drawLilyScanRow(int idx, bool selected) {
     int slot = idx - _lilyScanScroll;
     if (slot < 0 || slot >= 4) return;
     int y = 34 + slot * 40;
-    uint16_t bg = selected ? LILY_SEL_BG : LILY_BG;
+    uint16_t bg = selected ? LILY_SEL_BG : LILY_CARD_BG;
 
     _g->fillRect(0, y, TFT_WIDTH - 6, 38, LILY_BG);
-    if (selected) {
-        _g->fillSmoothRoundRect(6, y, TFT_WIDTH - 16, 36, 8, LILY_SEL_BG);
-        _g->drawRoundRect(6, y, TFT_WIDTH - 16, 36, 8, LILY_SEL_BORDER);
-    }
+    _g->fillSmoothRoundRect(6, y, TFT_WIDTH - 16, 36, 8, bg);
+    _g->drawRoundRect(6, y, TFT_WIDTH - 16, 36, 8, selected ? LILY_SEL_BORDER : LILY_CARD_BORDER);
     drawLilyScanRowAt(idx, y,
                       selected ? LILY_TEXT_MAIN : LILY_TEXT_SUB,
                       selected ? LILY_TEXT_SUB  : LILY_TEXT_MUTED,
@@ -4063,7 +4458,7 @@ void DisplayUI::drawHanziBitmapCentered(uint16_t cardId, const String& fallbackH
 }
 
 void DisplayUI::drawLilyProgBar(float prog, bool pushNow) {
-    _g->fillRect(0, 26, TFT_WIDTH, 3, LILY_BAR_BOT);
+    _g->fillRect(0, 26, TFT_WIDTH, 3, LILY_BOX_BG);
     if (prog > 0.0f) {
         float clamped = min(prog, 1000.0f);
         int fw = (int)roundf((float)TFT_WIDTH * clamped / 1000.0f);
@@ -4158,33 +4553,49 @@ void DisplayUI::adjustLilyVolume(int dir) {
     presentRect(0, 0, TFT_WIDTH, 26);
 }
 
+static bool isLilyListScr(const String& s) {
+    return (s == "home" || s == "quiz_pick" || s == "loop_pick" || s == "reset_pick");
+}
+
 void DisplayUI::drawLilyHeader(const LilyState& st, float progOverride) {
     if (_lilyVolOsdActive && (int32_t)(_lilyVolOsdUntilMs - millis()) > 0) {
         drawLilyVolHeaderOverlay();
     } else {
         _g->fillRect(0, 0, TFT_WIDTH, 26, LILY_BAR_TOP);
 
-        // 1. Right group: [Battery] XX%/USB  ->  [Speaker] YY%  ->  optional bg music ♪
+        // 1. Right group: N16R8 pill (HSK mode) OR [Battery] XX%/USB (LilyGO) -> [Speaker] YY% -> optional bg music ♪
         int rightCur = TFT_WIDTH - 8;
-        char batBuf[12];
-        uint16_t batCol = LILY_GRN;
-        if (st.usb) {
-            snprintf(batBuf, sizeof(batBuf), "USB");
-            batCol = LILY_CYAN;
+        bool isN16 = (_lily && _lily->isN16R8Mode());
+        if (isN16) {
+            const int pw = 42;
+            _g->fillRoundRect(rightCur - pw, 6, pw, 14, 4, LILY_GRN);
+            _g->setFont(&fonts::Font0);
+            _g->setTextDatum(MC_DATUM);
+            _g->setTextColor(0x0000, LILY_GRN);
+            _g->drawString("N16R8", rightCur - pw / 2, 13);
+            rightCur -= (pw + 6);
+            _g->setFont(fontSmall());
         } else {
-            snprintf(batBuf, sizeof(batBuf), "%u%%", (unsigned)st.bat);
-            if (st.bat <= 20)      batCol = LILY_RED;
-            else if (st.bat <= 45) batCol = LILY_YEL;
-        }
-        _g->setFont(fontSmall());
-        int batW = _g->textWidth(batBuf);
-        _g->setTextDatum(MR_DATUM);
-        _g->setTextColor(batCol, LILY_BAR_TOP);
-        _g->drawString(batBuf, rightCur, 13);
-        rightCur -= (batW + 3);
+            char batBuf[12];
+            uint16_t batCol = LILY_GRN;
+            if (st.usb) {
+                snprintf(batBuf, sizeof(batBuf), "USB");
+                batCol = LILY_CYAN;
+            } else {
+                snprintf(batBuf, sizeof(batBuf), "%u%%", (unsigned)st.bat);
+                if (st.bat <= 20)      batCol = LILY_RED;
+                else if (st.bat <= 45) batCol = LILY_YEL;
+            }
+            _g->setFont(fontSmall());
+            int batW = _g->textWidth(batBuf);
+            _g->setTextDatum(MR_DATUM);
+            _g->setTextColor(batCol, LILY_BAR_TOP);
+            _g->drawString(batBuf, rightCur, 13);
+            rightCur -= (batW + 3);
 
-        drawBatteryIcon(_g, rightCur - 15, 13, st.bat, st.usb, batCol);
-        rightCur -= 22;
+            drawBatteryIcon(_g, rightCur - 15, 13, st.bat, st.usb, batCol);
+            rightCur -= 22;
+        }
 
         // Live ESP32 speaker volume indicator next to LilyGO battery
         uint8_t curVol = _player ? _player->getVolume() : _cfg.volume;
@@ -4209,12 +4620,31 @@ void DisplayUI::drawLilyHeader(const LilyState& st, float progOverride) {
             rightCur -= 12;
         }
 
+        if (isN16 && st.autoLoop && !isLilyListScr(st.scr) && st.scr != "quiz") {
+            const int aw = 34;
+            _g->fillRoundRect(rightCur - aw, 6, aw, 14, 4, LILY_CYAN);
+            _g->setFont(&fonts::Font0);
+            _g->setTextDatum(MC_DATUM);
+            _g->setTextColor(0x0000, LILY_CYAN);
+            _g->drawString("AUTO", rightCur - aw / 2, 13);
+            rightCur -= (aw + 4);
+            _g->setFont(fontSmall());
+        }
+
         // 2. Left label (matching LilyGO top-left cyan style)
         char leftBuf[48];
         if (!st.valid || st.scr == "empty") {
-            snprintf(leftBuf, sizeof(leftBuf), "Flashcard Tiếng Trung");
+            snprintf(leftBuf, sizeof(leftBuf), isN16 ? "Kho HSK 1-9" : "Flashcard Tiếng Trung");
         } else if (st.scr == "home") {
-            snprintf(leftBuf, sizeof(leftBuf), "Flashcard Tiếng Trung");
+            snprintf(leftBuf, sizeof(leftBuf), isN16 ? "Kho HSK 1-9" : "Flashcard Tiếng Trung");
+        } else if (st.scr == "quiz_pick") {
+            snprintf(leftBuf, sizeof(leftBuf), "Quiz · Chọn cấp HSK");
+        } else if (st.scr == "loop_pick") {
+            snprintf(leftBuf, sizeof(leftBuf), "Nghe · Chọn cấp HSK");
+        } else if (st.scr == "reset_pick") {
+            snprintf(leftBuf, sizeof(leftBuf), "Reset · Chọn cấp HSK");
+        } else if (st.scr == "quiz") {
+            snprintf(leftBuf, sizeof(leftBuf), "Quiz · %u điểm", (unsigned)st.quizScore);
         } else {
             snprintf(leftBuf, sizeof(leftBuf), "Ôn: %u | Mới: %u", (unsigned)st.due, (unsigned)st.newLeft);
         }
@@ -4230,11 +4660,11 @@ void DisplayUI::drawLilyHeader(const LilyState& st, float progOverride) {
             _g->drawString(leftBuf, 8, 13);
         }
 
-        // 3. Center label (deck index on Home, active category on study)
+        // 3. Center label (deck index on list screens, active category on study)
         String centerStr;
-        if (st.valid && st.scr == "home" && !st.cats.empty()) {
+        if (st.valid && isLilyListScr(st.scr) && !st.cats.empty()) {
             centerStr = String(st.sel + 1) + " / " + String(st.cats.size());
-        } else if (st.valid && st.scr != "home") {
+        } else if (st.valid && !isLilyListScr(st.scr)) {
             centerStr = (st.cat.length() > 0) ? st.cat : String("Tất cả");
         }
         int centerMax = rightCur - (14 + leftW) - 8;
@@ -4291,19 +4721,35 @@ void DisplayUI::drawLilyBottomBar(const LilyState& st, int flashW) {
     }
 
     if (st.scr == "home") {
+        bool isN16 = (_lily && _lily->isN16R8Mode());
         int x = 10;
         drawDpadArrow(_g, x + 4, yMid, 'U', LILY_TEXT_SUB);
         drawDpadArrow(_g, x + 12, yMid, 'D', LILY_TEXT_SUB);
         _g->setTextColor(LILY_TEXT_SUB, LILY_BAR_BOT);
         _g->drawString("Chọn", x + 19, yMid);
-        x += 19 + _g->textWidth("Chọn") + 14;
+        x += 19 + _g->textWidth("Chọn") + 12;
 
-        drawArrowItem(x, 'L', "Màn", LILY_CYAN, 14);
-        drawArrowItem(x, 'R', _lilyAutoTts ? "TTS:Bật" : "TTS:Tắt", LILY_WARM, 12);
+        drawArrowItem(x, 'L', isN16 ? "Tích" : "Màn", isN16 ? LILY_GRN : LILY_CYAN, 12);
+        drawArrowItem(x, 'R', _lilyAutoTts ? "TTS:Bật" : "TTS:Tắt", LILY_WARM, 10);
 
         _g->setTextDatum(MR_DATUM);
         _g->setTextColor(LILY_GRN, LILY_BAR_BOT);
         _g->drawString("OK: Học", TFT_WIDTH - 10, yMid);
+    } else if (st.scr == "quiz_pick" || st.scr == "loop_pick" || st.scr == "reset_pick") {
+        bool isRst = (st.scr == "reset_pick");
+        int x = 10;
+        drawDpadArrow(_g, x + 4, yMid, 'U', LILY_TEXT_SUB);
+        drawDpadArrow(_g, x + 12, yMid, 'D', LILY_TEXT_SUB);
+        _g->setTextColor(LILY_TEXT_SUB, LILY_BAR_BOT);
+        _g->drawString("Cấp", x + 19, yMid);
+        x += 19 + _g->textWidth("Cấp") + 12;
+        if (!isRst) drawArrowItem(x, 'L', "Tích", LILY_GRN, 12);
+        _g->setTextColor(LILY_TEXT_SUB, LILY_BAR_BOT);
+        _g->drawString("Back:Sảnh", x, yMid);
+
+        _g->setTextDatum(MR_DATUM);
+        _g->setTextColor(isRst ? LILY_RED : ((st.scr == "quiz_pick") ? LILY_WARM : LILY_CYAN), LILY_BAR_BOT);
+        _g->drawString(isRst ? "OK: Reset (x2)" : "OK: Bắt đầu", TFT_WIDTH - 10, yMid);
     } else if (st.scr == "front") {
         int x = 10;
         drawArrowItem(x, 'L', "Pinyin", LILY_CYAN, 12);
@@ -4337,6 +4783,19 @@ void DisplayUI::drawLilyBottomBar(const LilyState& st, int flashW) {
         _g->setTextDatum(MR_DATUM);
         _g->setTextColor(LILY_WARM, LILY_BAR_BOT);
         _g->drawString("OK:Đọc", TFT_WIDTH - 8, yMid);
+    } else if (st.scr == "quiz") {
+        int qx = 12;
+        static const char kNavArrows[4] = {'U', 'D', 'L', 'R'};
+        for (int ai = 0; ai < 4; ++ai) {
+            drawDpadArrow(_g, qx, yMid, kNavArrows[ai], LILY_WARM);
+            qx += 10;
+        }
+        _g->setTextDatum(ML_DATUM);
+        _g->setTextColor(LILY_WARM, LILY_BAR_BOT);
+        _g->drawString(": Chọn", qx + 2, yMid);
+        _g->setTextDatum(MR_DATUM);
+        _g->setTextColor(LILY_CYAN, LILY_BAR_BOT);
+        _g->drawString("OK:Đọc | Back:Sảnh", TFT_WIDTH - 10, yMid);
     } else if (st.scr == "done") {
         int x = 10;
         drawArrowItem(x, 'L', "Back:Sảnh", LILY_TEXT_SUB, 12);
@@ -4349,36 +4808,72 @@ void DisplayUI::drawLilyBottomBar(const LilyState& st, int flashW) {
 }
 
 void DisplayUI::drawLilyHomeLeftSummary(const LilyState& st, const LilyCatItem* selCat) {
+    bool isN16 = (_lily && _lily->isN16R8Mode());
+    bool isQuizPick = (st.scr == "quiz_pick");
+    bool isLoopPick = (st.scr == "loop_pick");
+    bool isResetPick = (st.scr == "reset_pick");
+    uint16_t modeAcc = isResetPick ? LILY_RED : (isQuizPick ? LILY_WARM : (isLoopPick ? LILY_CYAN : (isN16 ? LILY_GRN : LILY_CYAN)));
+    uint16_t bCol = (isN16 || isQuizPick || isLoopPick || isResetPick) ? blend565(LILY_CARD_BORDER, modeAcc, 120) : LILY_CARD_BORDER;
     _g->fillSmoothRoundRect(6, 34, 112, 174, 8, LILY_CARD_BG);
-    _g->drawRoundRect(6, 34, 112, 174, 8, LILY_CARD_BORDER);
+    _g->drawRoundRect(6, 34, 112, 174, 8, bCol);
 
     _g->setFont(fontSmall());
     _g->setTextDatum(MC_DATUM);
-    _g->setTextColor(LILY_CYAN, LILY_CARD_BG);
-    _g->drawString("SẢNH CHÍNH", 62, 48);
+    _g->setTextColor(modeAcc, LILY_CARD_BG);
+    _g->drawString(fitWidth(_g, String(isResetPick ? "RESET SRS" : (isQuizPick ? "CẤP ĐỘ QUIZ" : (isLoopPick ? "CẤP ĐỘ NGHE" : (isN16 ? "ANKI HSK 1-9" : "SẢNH CHÍNH")))), 102), 62, 48);
 
     _g->setTextColor(LILY_TEXT_MAIN, LILY_CARD_BG);
     String selName = selCat ? selCat->name : st.cat;
-    _g->drawString(fitWidth(_g, selName, 100), 62, 74);
+    _g->drawString(fitWidth(_g, selName, 100), 62, 72);
 
+    uint32_t tot = selCat ? selCat->tot : st.total;
+    uint32_t due = selCat ? selCat->due : st.due;
     char t1[24], t2[24];
-    snprintf(t1, sizeof(t1), "%u từ", (unsigned)(selCat ? selCat->tot : st.total));
-    snprintf(t2, sizeof(t2), "Ôn: %u", (unsigned)(selCat ? selCat->due : st.due));
-    _g->setTextColor(LILY_WARM, LILY_CARD_BG);
-    _g->drawString(t1, 62, 100);
-    _g->drawString(t2, 62, 118);
+    snprintf(t1, sizeof(t1), "%lu từ", (unsigned long)tot);
+    snprintf(t2, sizeof(t2), isResetPick ? "Thuộc: %lu" : "Còn ôn: %lu", (unsigned long)due);
+    _g->setTextColor(isResetPick ? LILY_TEXT_SUB : LILY_WARM, LILY_CARD_BG);
+    _g->drawString(t1, 62, 95);
+    _g->setTextColor(isResetPick ? LILY_RED : LILY_WARM, LILY_CARD_BG);
+    _g->drawString(fitWidth(_g, String(t2), 102), 62, 113);
 
-    _g->drawFastHLine(14, 136, 96, LILY_CARD_BORDER);
+    if (isResetPick) {
+        _g->drawFastHLine(14, 132, 96, LILY_CARD_BORDER);
+        _g->setTextColor(LILY_TEXT_SUB, LILY_CARD_BG);
+        _g->drawString(fitWidth(_g, String("Xóa tiến độ SRS"), 102), 62, 148);
+        _g->fillSmoothRoundRect(12, 168, 100, 26, 6, blend565(LILY_CARD_BG, LILY_RED, 60));
+        _g->drawRoundRect(12, 168, 100, 26, 6, LILY_RED);
+        _g->setTextColor(LILY_TEXT_MAIN, blend565(LILY_CARD_BG, LILY_RED, 60));
+        _g->drawString("OK x2: Reset", 62, 181);
+        return;
+    }
 
-    char revB[24];
-    snprintf(revB, sizeof(revB), "Đã ôn: %u", (unsigned)st.revToday);
-    _g->setTextColor(LILY_GRN, LILY_CARD_BG);
-    _g->drawString(revB, 62, 152);
+    if (isN16) {
+        uint32_t done = (tot >= due) ? (tot - due) : 0;
+        uint32_t pct = (tot > 0) ? (done * 100UL / tot) : 0;
+        _g->fillRoundRect(16, 128, 92, 7, 3, LILY_BOX_BG);
+        int fw = (int)(pct * 92UL / 100UL);
+        if (fw > 0) _g->fillRoundRect(16, 128, fw, 7, 3, LILY_GRN);
+        char pBuf[24];
+        snprintf(pBuf, sizeof(pBuf), "Thuộc: %lu%%", (unsigned long)pct);
+        _g->setTextColor(LILY_GRN, LILY_CARD_BG);
+        _g->drawString(pBuf, 62, 150);
 
-    _g->fillSmoothRoundRect(14, 172, 96, 22, 6, LILY_BAR_TOP);
-    _g->drawRoundRect(14, 172, 96, 22, 6, LILY_CARD_BORDER);
-    _g->setTextColor(st.scrOff ? LILY_GRN : LILY_CYAN, LILY_BAR_TOP);
-    _g->drawString(st.scrOff ? "Lily: Tắt màn" : "Lily: Sáng", 62, 183);
+        _g->fillSmoothRoundRect(14, 170, 96, 24, 6, LILY_BOX_BG);
+        _g->drawRoundRect(14, 170, 96, 24, 6, _lilyAutoTts ? LILY_GRN : LILY_CARD_BORDER);
+        _g->setTextColor(_lilyAutoTts ? LILY_GRN : LILY_TEXT_SUB, LILY_BOX_BG);
+        _g->drawString(_lilyAutoTts ? "TTS: Bật" : "TTS: Tắt", 62, 182);
+    } else {
+        _g->drawFastHLine(14, 136, 96, LILY_CARD_BORDER);
+        char revB[24];
+        snprintf(revB, sizeof(revB), "Đã ôn: %u", (unsigned)st.revToday);
+        _g->setTextColor(LILY_GRN, LILY_CARD_BG);
+        _g->drawString(revB, 62, 152);
+
+        _g->fillSmoothRoundRect(14, 172, 96, 22, 6, LILY_BOX_BG);
+        _g->drawRoundRect(14, 172, 96, 22, 6, LILY_CARD_BORDER);
+        _g->setTextColor(st.scrOff ? LILY_GRN : LILY_CYAN, LILY_BOX_BG);
+        _g->drawString(st.scrOff ? "Lily: Tắt màn" : "Lily: Sáng", 62, 183);
+    }
 }
 
 void DisplayUI::startLilyHomeAnim(const LilyState& st, bool snap, bool fastRepeat) {
@@ -4466,11 +4961,15 @@ void DisplayUI::drawLilyHomeFrame(const LilyState& st, float curSel, float curSc
     _g->fillRect(dirtyX, dirtyTop, dirtyW, dirtyBot - dirtyTop, LILY_BG);
     _g->setClipRect(dirtyX, dirtyTop, dirtyW, dirtyBot - dirtyTop);
 
+    bool isResetPick = (st.scr == "reset_pick");
     if (n > 0) {
+        bool isN16P = (_lily && _lily->isN16R8Mode());
+        uint16_t pBorder = isResetPick ? LILY_RED : (isN16P ? blend565(LILY_SEL_BORDER, LILY_GRN, 130) : LILY_SEL_BORDER);
         _g->fillRoundRect(124, hy, 184, 30, 6, LILY_SEL_BG);
-        _g->drawRoundRect(124, hy, 184, 30, 6, LILY_SEL_BORDER);
+        _g->drawRoundRect(124, hy, 184, 30, 6, pBorder);
     }
 
+    bool isN16List = (_lily && _lily->isN16R8Mode());
     int first = max(0, (int)floorf(curScr));
     int last  = min(n - 1, (int)ceilf(curScr) + vis);
     for (int idx = first; idx <= last; ++idx) {
@@ -4484,34 +4983,77 @@ void DisplayUI::drawLilyHomeFrame(const LilyState& st, float curSel, float curSc
         uint16_t rowBg = (y + 15 >= hy + 2 && y + 15 < hy + 28) ? LILY_SEL_BG : LILY_BG;
 
         const auto& c = st.cats[idx];
+        bool isPickMode = (st.scr == "quiz_pick" || st.scr == "loop_pick" || st.scr == "reset_pick");
+        bool isSpecialRow = !isPickMode && isN16List && (idx >= 8);
         char badge[20];
-        if (c.due > 0) snprintf(badge, sizeof(badge), "Ôn:%u", (unsigned)c.due);
-        else           snprintf(badge, sizeof(badge), "%u", (unsigned)c.tot);
+        if (isSpecialRow) {
+            snprintf(badge, sizeof(badge), (idx == 8) ? "QUIZ" : (idx == 9) ? "LOOP" : "RST");
+        } else if (st.scr == "reset_pick") {
+            snprintf(badge, sizeof(badge), "%u", (unsigned)c.due);
+        } else if (isPickMode) {
+            snprintf(badge, sizeof(badge), "%u", (unsigned)c.tot);
+        } else if (isN16List) {
+            if (c.due >= 1000) snprintf(badge, sizeof(badge), "%.1fk", (float)c.due / 1000.0f);
+            else if (c.due > 0) snprintf(badge, sizeof(badge), "%u", (unsigned)c.due);
+            else snprintf(badge, sizeof(badge), "Xong");
+        } else {
+            if (c.due > 0) snprintf(badge, sizeof(badge), "Ôn:%u", (unsigned)c.due);
+            else           snprintf(badge, sizeof(badge), "%u", (unsigned)c.tot);
+        }
 
         _g->setFont(fontSmall());
         int bw = _g->textWidth(badge);
-        uint16_t badgeCol = blend565(c.due > 0 ? LILY_WARM : LILY_TEXT_MUTED, LILY_TEXT_MAIN, pAlpha);
+        uint16_t rawBadgeCol = isSpecialRow
+            ? ((idx == 8) ? LILY_WARM : (idx == 9) ? LILY_CYAN : LILY_RED)
+            : (st.scr == "reset_pick")
+                ? ((c.due > 0) ? LILY_RED : LILY_TEXT_MUTED)
+                : (c.due > 0 ? LILY_WARM : LILY_GRN);
+        uint16_t badgeCol = blend565(rawBadgeCol, LILY_TEXT_MAIN, pAlpha);
         _g->setTextDatum(MR_DATUM);
         _g->setTextColor(badgeCol, rowBg);
         _g->drawString(badge, 301, y + 15);
 
-        bool isAct = (c.name == st.cat) || (idx == 0 && (st.cat == "Tất cả" || st.cat.length() == 0));
-        String rowName = (isAct ? "✓ " : "") + c.name;
-        int maxNameW = (301 - bw) - 136;
-        uint16_t nameCol = blend565(LILY_TEXT_SUB, LILY_TEXT_MAIN, pAlpha);
+        bool isAct = !isSpecialRow && !isResetPick && ((c.name == st.cat) || (idx == 0 && (st.cat == "Tất cả" || st.cat.length() == 0)));
+        int nameX = 132;
+        if (isN16List && !isSpecialRow && !isResetPick) {
+            int bx = 129, by = y + 9;
+            if (isAct) {
+                _g->fillRoundRect(bx, by, 12, 12, 3, LILY_GRN);
+                _g->drawLine(bx + 3, by + 6, bx + 5, by + 9, 0x0000);
+                _g->drawLine(bx + 5, by + 9, bx + 9, by + 3, 0x0000);
+                _g->drawLine(bx + 3, by + 7, bx + 5, by + 10, 0x0000);
+                _g->drawLine(bx + 5, by + 10, bx + 9, by + 4, 0x0000);
+            } else {
+                _g->fillRoundRect(bx, by, 12, 12, 3, LILY_CARD_BG);
+                _g->drawRoundRect(bx, by, 12, 12, 3, LILY_TEXT_MUTED);
+            }
+            nameX = 146;
+        } else if (!isN16List && isAct) {
+            int cx = 131, cy = y + 15;
+            _g->drawLine(cx, cy, cx + 3, cy + 3, LILY_GRN);
+            _g->drawLine(cx + 3, cy + 3, cx + 8, cy - 3, LILY_GRN);
+            _g->drawLine(cx, cy + 1, cx + 3, cy + 4, LILY_GRN);
+            _g->drawLine(cx + 3, cy + 4, cx + 8, cy - 2, LILY_GRN);
+            nameX = 144;
+        }
+
+        int maxNameW = (301 - bw) - nameX - 4;
+        uint16_t baseNameCol = isAct ? LILY_GRN : LILY_TEXT_SUB;
+        uint16_t nameCol = blend565(baseNameCol, LILY_TEXT_MAIN, pAlpha);
         _g->setTextDatum(ML_DATUM);
         _g->setTextColor(nameCol, rowBg);
-        _g->drawString(fitWidth(_g, rowName, maxNameW), 132, y + 15);
+        _g->drawString(fitWidth(_g, c.name, maxNameW), nameX, y + 15);
         (void)selected;
     }
 
     _g->clearClipRect();
 
     // Scrollbar thumb matching LilyGO (smooth position during glide)
+    uint16_t sbCol = isN16List ? LILY_GRN : LILY_CYAN;
     _g->fillRect(312, 36, 5, 168, LILY_BG);
-    _g->fillRoundRect(313, 36, 3, 168, 1, LILY_BAR_TOP);
+    _g->fillRoundRect(313, 36, 3, 168, 1, LILY_BOX_BG);
     if (n <= vis) {
-        _g->fillRoundRect(313, 36, 3, 168, 1, LILY_CYAN);
+        _g->fillRoundRect(313, 36, 3, 168, 1, sbCol);
     } else {
         int th = max(20, (168 * vis) / n);
         float maxIdx = (float)max(1, n - 1);
@@ -4519,7 +5061,7 @@ void DisplayUI::drawLilyHomeFrame(const LilyState& st, float curSel, float curSc
         if (ratio < 0.0f) ratio = 0.0f;
         if (ratio > 1.0f) ratio = 1.0f;
         int ty = 36 + (int)roundf((float)(168 - th) * ratio);
-        _g->fillRoundRect(313, ty, 3, th, 1, LILY_CYAN);
+        _g->fillRoundRect(313, ty, 3, th, 1, sbCol);
     }
 
     if (hasToast) drawToastOverlay();
@@ -4544,7 +5086,33 @@ void DisplayUI::drawLilyCardContent(const LilyState& st, int dx, float flipProgr
     _g->fillRect(cx0, cy0, cw, ch, LILY_CARD_BG);
     _g->setClipRect(cx0, cy0, cw, ch);
 
+    bool isN16 = (_lily && _lily->isN16R8Mode());
     int centerX = (TFT_WIDTH / 2) + dx;
+
+    if (isN16 && st.scr == "front") {
+        _g->setFont(fontSmall());
+        String catLbl = fitWidth(_g, st.cat.length() > 0 ? st.cat : String("Tất cả"), 108);
+        int pw = _g->textWidth(catLbl) + 12;
+        if (pw < 44) pw = 44;
+        _g->fillRoundRect(14 + dx, 39, pw, 18, 5, LILY_BOX_BG);
+        _g->drawRoundRect(14 + dx, 39, pw, 18, 5, LILY_GRN);
+        _g->setTextDatum(MC_DATUM);
+        _g->setTextColor(LILY_GRN, LILY_BOX_BG);
+        _g->drawString(catLbl, 14 + dx + pw / 2, 48);
+
+        char idBuf[16];
+        snprintf(idBuf, sizeof(idBuf), "#%u", (unsigned)st.cardId);
+        _g->setTextDatum(MR_DATUM);
+        _g->setTextColor(LILY_TEXT_MUTED, LILY_CARD_BG);
+        _g->drawString(idBuf, 304 + dx, 48);
+    } else if (isN16 && st.scr == "back") {
+        _g->setFont(fontSmall());
+        char idBuf[16];
+        snprintf(idBuf, sizeof(idBuf), "#%u", (unsigned)st.cardId);
+        _g->setTextDatum(MR_DATUM);
+        _g->setTextColor(LILY_TEXT_MUTED, LILY_CARD_BG);
+        _g->drawString(idBuf, 304 + dx, 45);
+    }
 
     if (st.scr == "front") {
         float hp = (hintProgress >= 0.0f) ? hintProgress : (st.hint ? 1.0f : 0.0f);
@@ -4620,6 +5188,7 @@ void DisplayUI::drawLilyCardContent(const LilyState& st, int dx, float flipProgr
 
         _g->drawFastHLine(16 + dx, 78 + exDy, TFT_WIDTH - 32, LILY_CARD_BORDER);
 
+        bool use24 = true;
         if (st.exZh.length() > 0) {
             std::vector<uint32_t> exCps;
             Telex::utf8Decode(st.exZh, exCps);
@@ -4627,7 +5196,7 @@ void DisplayUI::drawLilyCardContent(const LilyState& st, int dx, float flipProgr
             for (uint32_t cp : exCps) {
                 if (isCjkCodepoint(cp)) cjkCnt++;
             }
-            bool use24 = (cjkCnt <= 22);
+            use24 = (cjkCnt <= 22);
             const lgfx::IFont* exCjkFont = use24
                 ? (const lgfx::IFont*)&fonts::efontCN_24
                 : (const lgfx::IFont*)&fonts::efontCN_16;
@@ -4640,13 +5209,63 @@ void DisplayUI::drawLilyCardContent(const LilyState& st, int dx, float flipProgr
         }
 
         if (st.exVi.length() > 0) {
-            drawWrappedMixedText(_g, st.exVi, 14 + dx, 144 + exDy, 292, 19, 3, LILY_TEXT_MAIN, LILY_CARD_BG, false, true);
+            drawWrappedMixedText(_g, st.exVi, 14 + dx, (use24 ? 140 : 149) + exDy,
+                                 292, use24 ? 19 : 18, 3, LILY_TEXT_MAIN, LILY_CARD_BG, false, true);
+        }
+    } else if (st.scr == "quiz") {
+        _g->setFont(fontSmall());
+        char sb[32];
+        snprintf(sb, sizeof(sb), "Chuỗi: %u", (unsigned)st.quizStreak);
+        int sw = max(68, (int)_g->textWidth(sb) + 12);
+        _g->fillRoundRect(14 + dx, 38, sw, 17, 5, LILY_BOX_BG);
+        _g->drawRoundRect(14 + dx, 38, sw, 17, 5, LILY_WARM);
+        _g->setTextDatum(MC_DATUM);
+        _g->setTextColor(LILY_WARM, LILY_BOX_BG);
+        _g->drawString(sb, 14 + dx + sw / 2, 46);
+
+        if (st.quizRes >= 0) {
+            bool okRes = (st.quizRes == 1);
+            uint16_t resCol = okRes ? LILY_GRN : LILY_RED;
+            uint16_t resBg  = blend565(LILY_BG, resCol, 75);
+            _g->fillSmoothRoundRect(222 + dx, 38, 86, 17, 5, resBg);
+            _g->drawRoundRect(222 + dx, 38, 86, 17, 5, resCol);
+            _g->setFont(fontSmall());
+            _g->setTextDatum(MC_DATUM);
+            _g->setTextColor(LILY_TEXT_MAIN, resBg);
+            _g->drawString(okRes ? "Chính xác!" : "Sai rồi!", 265 + dx, 46);
+        }
+
+        drawHanziBitmapCentered(st.cardId, st.hz, centerX, 56, LILY_TEXT_MAIN, LILY_CARD_BG, cx0, cy0, cx1, cy1);
+
+        static const char kArrows[4] = {'U', 'D', 'L', 'R'};
+        for (int oi = 0; oi < 4; ++oi) {
+            int colIdx = oi & 1;
+            int rowIdx = oi >> 1;
+            int ox = 13 + colIdx * 149 + dx;
+            int oy = 108 + rowIdx * 47;
+            uint16_t boxBg = LILY_BOX_BG;
+            uint16_t boxBd = LILY_CARD_BORDER;
+            uint16_t txtFg = LILY_TEXT_MAIN;
+            if (st.quizRes >= 0) {
+                if (oi == (int)st.quizCorrect) {
+                    boxBg = blend565(LILY_CARD_BG, LILY_GRN, 95);
+                    boxBd = LILY_GRN;
+                    txtFg = LILY_TEXT_MAIN;
+                } else if (st.quizRes == 0) {
+                    boxBd = blend565(LILY_CARD_BORDER, LILY_RED, 110);
+                }
+            }
+            _g->fillSmoothRoundRect(ox, oy, 144, 42, 6, boxBg);
+            _g->drawRoundRect(ox, oy, 144, 42, 6, boxBd);
+            drawDpadArrow(_g, ox + 11, oy + 21, kArrows[oi], (st.quizRes >= 0 && oi == (int)st.quizCorrect) ? LILY_GRN : LILY_CYAN);
+            drawWrappedMixedText(_g, st.quizOpts[oi], ox + 20, oy + 5, 118, 16, 2, txtFg, boxBg, false, true);
         }
     }
 
     _g->clearClipRect();
     // Preserve crisp 8px rounded card border after interior redraw
-    _g->drawRoundRect(6, 34, 308, 174, 8, LILY_CARD_BORDER);
+    uint16_t cBorder = isN16 ? blend565(LILY_CARD_BORDER, LILY_GRN, 120) : LILY_CARD_BORDER;
+    _g->drawRoundRect(6, 34, 308, 174, 8, cBorder);
 }
 
 void DisplayUI::drawLilyViewAll() {
@@ -4660,10 +5279,10 @@ void DisplayUI::drawLilyViewAll() {
     } else if (st.scr == "empty") {
         drawLilyHeader(st);
         drawEmptyState("search", "Chưa có từ vựng trên LilyGO", "Hãy nạp file vocab trên LilyGO trước");
-    } else if (st.scr == "home") {
+    } else if (isLilyListScr(st.scr)) {
         startLilyHomeAnim(st, true);
         drawLilyHomeFrame(st, _lilySelCur, _lilyScrCur, true);
-    } else if (st.scr == "front" || st.scr == "back" || st.scr == "example") {
+    } else if (st.scr == "front" || st.scr == "back" || st.scr == "example" || st.scr == "quiz") {
         drawLilyHeader(st, _lilyProgAnim ? _lilyProgCur : -1.0f);
         _g->fillSmoothRoundRect(6, 34, 308, 174, 8, LILY_CARD_BG);
         _g->drawRoundRect(6, 34, 308, 174, 8, LILY_CARD_BORDER);
@@ -4697,6 +5316,129 @@ void DisplayUI::drawLilyViewAll() {
     drawLilyBottomBar(st);
 }
 // ============================================================================
+void DisplayUI::setPortraitMode(bool enable) {
+    if (!_tft) return;
+    if (enable) {
+        uint8_t wantRot = _cfg.tiktokRotation & 3;
+        if (!_inPortrait || _tft->getRotation() != wantRot) {
+            _inPortrait = true;
+            TftLockGuard lock;
+            _tft->setVerticalScrollStart(0);
+            _tft->setRotation(wantRot);
+            _tft->fillScreen(TFT_BLACK);
+        }
+    } else if (_inPortrait) {
+        _inPortrait = false;
+        TftLockGuard lock;
+        _tft->setVerticalScrollStart(0);
+        _tft->setRotation((_cfg.rotation == 1) ? 1 : 3);
+        _tft->fillScreen(TFT_BLACK);
+    }
+}
+
+void DisplayUI::flipTikTokRotation() {
+    uint8_t oldRot = _cfg.tiktokRotation & 3;
+    uint8_t newRot = (uint8_t)((oldRot + 1) & 3);
+    bool orientFlip = ((oldRot & 1) != (newRot & 1));
+    _cfg.tiktokRotation = newRot;
+    _tkRotChangedMs = millis();
+    {
+        Preferences rp;
+        rp.begin("ytplayer", false);
+        rp.putUChar("tk_rot", _cfg.tiktokRotation);
+        rp.end();
+    }
+    // Stop active Core 1 stream BEFORE rotating between Portrait <-> Landscape to prevent skewed frames
+    if (orientFlip && _screen == Screen::PLAYER && _player && _player->isPlaying()) {
+        _player->endStream();
+    }
+    if (_inPortrait && _tft) {
+        {
+            TftLockGuard lock;
+            _tft->setRotation(_cfg.tiktokRotation);
+            _tft->fillScreen(TFT_BLACK);
+        }
+        if (_screen == Screen::TIKTOK_WAIT) {
+            drawTikTokStatusScreen(_tkLastTitle.c_str(), _tkLastSub.c_str());
+        }
+    }
+    if (_net && _net->isConnected()) {
+        String p = "{\"tiktok_rotation\":" + String(_cfg.tiktokRotation) + "}";
+        _net->sendSettingUpdate(p);
+    }
+}
+
+void DisplayUI::drawTikTokStatusScreen(const char* title, const char* sub) {
+    if (!_tft || !_inPortrait) return;
+    _tkLastTitle = title ? title : "TikTok";
+    _tkLastSub = sub ? sub : "";
+
+    int dispW = _tft->width();
+    int dispH = _tft->height();
+    static const char* const TK_DEGS[4] = {"0°", "90°", "180°", "270°"};
+    TftLockGuard lock;
+    _tft->startWrite();
+    _tft->fillScreen(COL_BG);
+
+    // Clean top bar (no button hint clutter)
+    _tft->fillRect(0, 0, dispW, 28, COL_PANEL);
+    _tft->drawFastHLine(0, 28, dispW, COL_LINE);
+    _tft->setFont(fontSmall());
+    _tft->setTextDatum(ML_DATUM);
+    _tft->setTextColor(0x07FE, COL_PANEL);
+    _tft->drawString("TikTok", 10, 14);
+    _tft->setTextDatum(MR_DATUM);
+    _tft->setTextColor(COL_SUB, COL_PANEL);
+    _tft->drawString(TK_DEGS[_cfg.tiktokRotation & 3], dispW - 10, 14);
+
+    // Centered TikTok note emblem & status
+    int cx = dispW / 2;
+    int cy = (dispH >= 300) ? 114 : 84;
+    _tft->fillCircle(cx, cy, 30, COL_PANEL);
+    _tft->drawCircle(cx, cy, 30, COL_LINE);
+    _tft->fillCircle(cx - 5, cy + 7, 7, 0x07FE);
+    _tft->fillRect(cx + 0, cy - 12, 4, 19, 0x07FE);
+    _tft->fillCircle(cx - 1, cy + 7, 7, 0xFA2A);
+    _tft->fillRect(cx + 4, cy - 12, 4, 19, 0xFA2A);
+    _tft->fillCircle(cx - 3, cy + 7, 7, COL_WHITE);
+    _tft->fillRect(cx + 2, cy - 12, 4, 19, COL_WHITE);
+    _tft->fillTriangle(cx + 6, cy - 12, cx + 6, cy - 5, cx + 14, cy - 5, 0xFA2A);
+
+    _tft->setFont(fontLarge());
+    _tft->setTextDatum(MC_DATUM);
+    _tft->setTextColor(COL_WHITE, COL_BG);
+    _tft->drawString(fitWidth(_tft, _tkLastTitle, dispW - 20), cx, cy + 54);
+
+    drawWrappedMixedText(_tft, _tkLastSub, 16, cy + 80, dispW - 32, 19, 3, COL_SUB, COL_BG, true, false);
+    _tft->endWrite();
+}
+
+void DisplayUI::showTikTok() {
+    if (!_net || !_net->isConnected()) {
+        showToast("Chưa kết nối server");
+        return;
+    }
+    _playerReturnScreen = Screen::HOME;
+    _screen = Screen::TIKTOK_WAIT;
+    _screenEnterMs = millis();
+    _tkOkPending = false;
+    cancelAllAnims();
+    setPortraitMode(true);
+    drawTikTokStatusScreen("TikTok Feed", "Đang tải video dọc...");
+    _net->sendTikTokAction("open");
+}
+
+void DisplayUI::onTikTokStatus(bool ok, const String& status) {
+    if (_screen == Screen::TIKTOK_WAIT) {
+        drawTikTokStatusScreen(ok ? "Đang tải TikTok..." : "TikTok", status.c_str());
+    } else if (_screen == Screen::PLAYER && !ok && status.length() > 0) {
+        if (_player) _player->endStream();
+        _screen = Screen::TIKTOK_WAIT;
+        setPortraitMode(true);
+        drawTikTokStatusScreen("Thông báo TikTok", status.c_str());
+    }
+}
+
 void DisplayUI::showLoading(const String& message, Screen returnScreen) {
     bool needScrub = (_screen == Screen::HOME && (millis() - _screenEnterMs > 8000UL));
     _loadingReturnScreen = returnScreen;
@@ -4743,12 +5485,22 @@ void DisplayUI::drawLoadingSpinner(uint8_t step) {
 
 void DisplayUI::showPlayer() {
     _screen = Screen::PLAYER;
+    _tkOkPending = false;
     cancelAllAnims();
     _musicStaticDrawn = false;
     _vizSettledZero = false;
     memset(_vizLvl, 0, sizeof(_vizLvl));
     memset(_vizPeak, 0, sizeof(_vizPeak));
     _lastVizMs = millis();
+
+    if (_player && _player->isTikTok()) {
+        setPortraitMode(true);
+        return;
+    }
+
+    if (_inPortrait) {
+        setPortraitMode(false);
+    }
 
     if (_player && _player->isAudioOnly()) {
         drawMusicPlayerStatic();
@@ -4764,6 +5516,11 @@ void DisplayUI::showPlayer() {
 }
 
 void DisplayUI::returnFromPlayer() {
+    if (_inPortrait) {
+        setPortraitMode(false);
+        showHome(false);
+        return;
+    }
     scrubLcdRetention();
     if (_playerReturnScreen == Screen::SEARCH_RESULTS ||
         _playerReturnScreen == Screen::RECOMMEND ||
@@ -4816,6 +5573,7 @@ void DisplayUI::redrawCurrentScreen() {
         case Screen::SETTINGS:        drawSettingsAll(); present(); break;
         case Screen::LILY_SCAN:       drawLilyScanAll(); present(); break;
         case Screen::LILY_VIEW:       drawLilyViewAll(); present(); break;
+        case Screen::TIKTOK_WAIT:     drawTikTokStatusScreen(_tkLastTitle.c_str(), _tkLastSub.c_str()); break;
         case Screen::PLAYER:
             if (_player && _player->isAudioOnly()) drawMusicPlayerStatic();
             else if (_player) _player->triggerOSD(OSD_TIMEOUT_MS);
@@ -4829,6 +5587,18 @@ void DisplayUI::redrawCurrentScreen() {
 // ============================================================================
 void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
     _lastActivityMs = millis();
+
+    if (_panelSleeping) {
+        if (!isRepeat) {
+            if (_tft) {
+                TftLockGuard lock;
+                _tft->writecommand(0x29); // DISPON
+            }
+            _panelSleeping = false;
+            redrawCurrentScreen();
+        }
+        return;
+    }
 
     if (_screen == Screen::GAME_PLAY) {
         if (!_games.handleButton(ev, isRepeat)) {
@@ -4932,29 +5702,29 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
             } else if (ev == BtnEvent::OK) {
                 switch (_homeSel) {
                     case 0: showKeyboard(); break;
-                    case 1:
-                        if (!_net->isConnected()) { showToast("Chưa kết nối server"); return; }
+                    case 1: showTikTok(); break;
+                    case 2:
+                        if (!_net->isConnected()) { _net->pokeServerDiscovery(); showToast("Chưa kết nối server"); return; }
                         showLoading("Đang tải đề xuất...", Screen::HOME);
                         _net->sendRequestRecommend();
                         break;
-                    case 2: showTopics(); break;
                     case 3:
-                        if (!_net->isConnected()) { showToast("Chưa kết nối server"); return; }
-                        showLoading("Đang tải Radio...", Screen::HOME);
+                        if (!_net->isConnected() && !_net->hasCompanion()) { _net->pokeServerDiscovery(); showToast("Chưa kết nối server"); return; }
+                        showLoading(_net->isConnected() ? "Đang tải Radio..." : "Đang tải Nhạc N16R8...", Screen::HOME);
                         _net->sendRequestRadio();
                         break;
                     case 4:
-                        if (!_net->isConnected()) { showToast("Chưa kết nối server"); return; }
+                        if (!_net->isConnected()) { _net->pokeServerDiscovery(); showToast("Chưa kết nối server"); return; }
                         showLoading("Đang tải yêu thích...", Screen::HOME);
                         _net->sendRequestFavorites();
                         break;
                     case 5:
-                        if (!_net->isConnected()) { showToast("Chưa kết nối server"); return; }
+                        if (!_net->isConnected()) { _net->pokeServerDiscovery(); showToast("Chưa kết nối server"); return; }
                         showLoading("Đang tải lịch sử...", Screen::HOME);
                         _net->sendRequestHistory();
                         break;
                     case 6:
-                        if (!_net->isConnected()) { showToast("Chưa kết nối server"); return; }
+                        if (!_net->isConnected()) { _net->pokeServerDiscovery(); showToast("Chưa kết nối server"); return; }
                         showLoading("Đang tải App PC...", Screen::HOME);
                         _net->sendRequestPcApps();
                         break;
@@ -4992,8 +5762,10 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
                 _games.start((GameId)_gameSel);
                 return;
             }
+            if (_gameSel < _gameScroll) _gameScroll = _gameSel;
+            if (_gameSel >= _gameScroll + 5) _gameScroll = _gameSel - 4;
             if (oldSel != _gameSel) {
-                startListAnim(_gameSel, 0, false, isRepeat);
+                startListAnim(_gameSel, _gameScroll, false, isRepeat);
             }
             break;
         }
@@ -5233,9 +6005,55 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
         }
 
         case Screen::LILY_SCAN: {
+            if (_lilyModePicker) {
+                if (ev == BtnEvent::BACK) {
+                    showHome(true);
+                    return;
+                }
+                int oldSel = _lilyScanSel;
+                if (ev == BtnEvent::UP || ev == BtnEvent::DOWN) {
+                    _lilyScanSel = (_lilyScanSel == 0) ? 1 : 0;
+                    if (oldSel != _lilyScanSel) startListAnim(_lilyScanSel, 0, false, isRepeat);
+                } else if (ev == BtnEvent::OK) {
+                    if (_lilyScanSel == 0) {
+                        _lilyModePicker = false;
+                        _lilyScanSel = 0;
+                        _lilyScanScroll = 0;
+                        _lilyScanEmptyHintDrawn = false;
+                        if (_lily) {
+                            _lily->startScan();
+                            _lilyScanLastCnt = _lily->getDevices().size();
+                        }
+                        if (getLilyScanRowCount() > 0) startListAnim(0, 0, true);
+                        drawLilyScanAll();
+                        present();
+                    } else if (_net && _lily) {
+                        showToast("Đang kết nối HSK 1-9 (N16R8)...", 1200);
+                        bool okConn = _net->ensureCompanionIp() &&
+                                      _lily->connectTo(_net->getCompanionIp(), COMPANION_HSK_TCP_PORT, false);
+                        if (!okConn) {
+                            okConn = _net->rediscoverCompanion() &&
+                                     _lily->connectTo(_net->getCompanionIp(), COMPANION_HSK_TCP_PORT, false);
+                        }
+                        if (okConn) {
+                            showLilyView();
+                        } else if (!_net->hasCompanion()) {
+                            showToast("Không tìm thấy N16R8 trong LAN", 1800);
+                        } else {
+                            showToast("Không nối được N16R8:8899", 1800);
+                        }
+                    }
+                }
+                return;
+            }
             if (ev == BtnEvent::BACK) {
                 if (_lily) _lily->stopScan();
-                showHome(true);
+                _lilyModePicker = true;
+                _lilyScanSel = 0;
+                _lilyScanScroll = 0;
+                startListAnim(0, 0, true);
+                drawLilyScanAll();
+                present();
                 return;
             }
             if (ev == BtnEvent::RIGHT) {
@@ -5304,12 +6122,16 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
                 return;
             }
 
-            if (st.scr == "home" || !st.valid || st.scr == "empty") {
+            if (isLilyListScr(st.scr) || !st.valid || st.scr == "empty") {
                 if (ev == BtnEvent::BACK) {
-                    _lily->disconnect(true);
-                    showLilyScan();
+                    if (st.valid && (st.scr == "quiz_pick" || st.scr == "loop_pick" || st.scr == "reset_pick")) {
+                        _lily->sendCmd("go_home", 0);
+                    } else {
+                        _lily->disconnect(true);
+                        showLilyScan();
+                    }
                 } else if (ev == BtnEvent::UP || ev == BtnEvent::DOWN) {
-                    if (st.valid && st.scr == "home" && !st.cats.empty()) {
+                    if (st.valid && isLilyListScr(st.scr) && !st.cats.empty()) {
                         int delta = (ev == BtnEvent::UP) ? -1 : 1;
                         _lily->optimisticHomeStep(delta);
                         _lily->sendCmd("home_nav", delta);
@@ -5321,7 +6143,17 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
                     _lilyCardGuardMs = nowMs + 160UL;
                     _lily->sendCmd("home_sel", 0);
                 } else if (ev == BtnEvent::LEFT) {
-                    _lily->sendCmd("screen", 0);
+                    if (_lily && _lily->isN16R8Mode()) {
+                        if (st.scr == "reset_pick") {
+                            showToast("Bấm OK 2 lần để reset", 900);
+                        } else {
+                            _lily->sendCmd("check", 0);
+                            String picked = (st.sel < st.cats.size()) ? st.cats[st.sel].name : st.cat;
+                            showToast("Đã chọn: " + picked, 900);
+                        }
+                    } else {
+                        _lily->sendCmd("screen", 0);
+                    }
                 } else if (ev == BtnEvent::RIGHT) {
                     _lilyAutoTts = !_lilyAutoTts;
                     drawLilyHeader(_lily->getState(), _lilyProgAnim ? _lilyProgCur : -1.0f);
@@ -5352,11 +6184,13 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
                     _lastAnimFrameMs = 0;
                     _lily->sendCmd("hint", 0);
                 } else if (ev == BtnEvent::RIGHT) {
-                    if (_net && _net->isConnected() && st.hz.length() > 0) {
+                    if (_lily && _lily->isN16R8Mode() && st.hz.length() > 0) {
+                        _lily->sendTtsCmd(st.hz);
+                    } else if (_net && (_net->isConnected() || _net->hasCompanion()) && st.hz.length() > 0) {
                         _net->sendTtsRequest(st.hz, "zh-CN");
                         showToast("Đang đọc: " + st.hz, 900);
                     } else {
-                        showToast("Cần kết nối PC Server để đọc", 1200);
+                        showToast("Cần PC hoặc N16R8 để đọc", 1200);
                     }
                 }
             } else if (st.scr == "back") {
@@ -5378,11 +6212,13 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
                     if (st.exZh.length() > 0) {
                         _lilyCardGuardMs = nowMs + 140UL;
                         _lily->sendCmd("example", 0);
-                    } else if (_net && _net->isConnected() && st.hz.length() > 0) {
+                    } else if (_lily && _lily->isN16R8Mode() && st.hz.length() > 0) {
+                        _lily->sendTtsCmd(st.hz);
+                    } else if (_net && (_net->isConnected() || _net->hasCompanion()) && st.hz.length() > 0) {
                         _net->sendTtsRequest(st.hz, "zh-CN");
                         showToast("Đang đọc: " + st.hz, 900);
                     } else {
-                        showToast("Cần kết nối PC Server để đọc", 1200);
+                        showToast("Cần PC hoặc N16R8 để đọc", 1200);
                     }
                 }
             } else if (st.scr == "example") {
@@ -5390,11 +6226,13 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
                     adjustLilyVolume((ev == BtnEvent::UP) ? 1 : -1);
                 } else if (ev == BtnEvent::OK) {
                     String phrase = (st.exZh.length() > 0) ? st.exZh : st.hz;
-                    if (_net && _net->isConnected() && phrase.length() > 0) {
+                    if (_lily && _lily->isN16R8Mode() && phrase.length() > 0) {
+                        _lily->sendTtsCmd(phrase);
+                    } else if (_net && (_net->isConnected() || _net->hasCompanion()) && phrase.length() > 0) {
                         _net->sendTtsRequest(phrase, "zh-CN");
                         showToast("Đang đọc câu ví dụ...", 1100);
                     } else {
-                        showToast("Cần kết nối PC Server để đọc", 1200);
+                        showToast("Cần PC hoặc N16R8 để đọc", 1200);
                     }
                 } else if (ev == BtnEvent::LEFT) {
                     _lilyLastGradeDir = -1;
@@ -5410,6 +6248,21 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
                     _lilyCardGuardMs = nowMs + 140UL;
                     _lily->sendCmd("example", 0);
                 }
+            } else if (st.scr == "quiz") {
+                if (isRepeat) return;
+                if (ev == BtnEvent::BACK) {
+                    _lily->sendCmd("go_home", 0);
+                } else if (ev == BtnEvent::OK) {
+                    if (st.hz.length() > 0) _lily->sendTtsCmd(st.hz);
+                } else if (ev == BtnEvent::UP) {
+                    _lily->sendCmd("quiz_ans", 0);
+                } else if (ev == BtnEvent::DOWN) {
+                    _lily->sendCmd("quiz_ans", 1);
+                } else if (ev == BtnEvent::LEFT) {
+                    _lily->sendCmd("quiz_ans", 2);
+                } else if (ev == BtnEvent::RIGHT) {
+                    _lily->sendCmd("quiz_ans", 3);
+                }
             } else if (st.scr == "done") {
                 if (ev == BtnEvent::UP || ev == BtnEvent::DOWN) {
                     adjustLilyVolume((ev == BtnEvent::UP) ? 1 : -1);
@@ -5424,6 +6277,31 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
             break;
         }
 
+        case Screen::TIKTOK_WAIT: {
+            if (isRepeat) break;
+            if (ev == BtnEvent::BACK) {
+                _tkOkPending = false;
+                if (_net && _net->isConnected()) _net->sendStop();
+                setPortraitMode(false);
+                showHome(true);
+            } else if (ev == BtnEvent::DOWN || ev == BtnEvent::UP) {
+                _tkOkPending = false;
+                const char* act = (ev == BtnEvent::DOWN) ? "next" : "prev";
+                drawTikTokStatusScreen("TikTok Feed", (ev == BtnEvent::DOWN) ? "Đang chuyển clip kế..." : "Đang quay lại clip trước...");
+                if (_net && _net->isConnected()) _net->sendTikTokAction(act);
+            } else if (ev == BtnEvent::OK) {
+                uint32_t nowMs = millis();
+                if (_tkOkPending && (nowMs - _tkOkPendingMs) <= 320UL) {
+                    _tkOkPending = false;
+                    flipTikTokRotation();
+                } else {
+                    _tkOkPending = true;
+                    _tkOkPendingMs = nowMs;
+                }
+            }
+            break;
+        }
+
         case Screen::LOADING: {
             if (ev == BtnEvent::BACK) {
                 _net->sendStop();
@@ -5433,6 +6311,31 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
         }
 
         case Screen::PLAYER: {
+            if (_player && _player->isTikTok()) {
+                if (ev == BtnEvent::BACK) {
+                    _tkOkPending = false;
+                    _player->endStream();
+                    _net->sendStop();
+                    returnFromPlayer();
+                } else if (ev == BtnEvent::DOWN || ev == BtnEvent::UP) {
+                    if (isRepeat) break;
+                    _tkOkPending = false;
+                    int8_t sdir = (ev == BtnEvent::DOWN) ? 1 : -1;
+                    const char* act = (sdir > 0) ? "next" : "prev";
+                    _player->prepareTikTokSwipe();
+                    if (_net && _net->isConnected()) _net->sendTikTokAction(act);
+                } else if (ev == BtnEvent::OK && !isRepeat) {
+                    uint32_t nowMs = millis();
+                    if (_tkOkPending && (nowMs - _tkOkPendingMs) <= 320UL) {
+                        _tkOkPending = false;
+                        flipTikTokRotation();
+                    } else {
+                        _tkOkPending = true;
+                        _tkOkPendingMs = nowMs;
+                    }
+                }
+                break;
+            }
             if (ev == BtnEvent::BACK) {
                 if (_player->isAudioOnly() && !_player->isPaused()) {
                     returnFromPlayer();
@@ -5465,6 +6368,9 @@ void DisplayUI::tick() {
     // Active 60 FPS Mini-Game loop
     if (_screen == Screen::GAME_PLAY) {
         _games.tick();
+        return;
+    }
+    if (_screen == Screen::PLAYER && _player && _player->isSwiping()) {
         return;
     }
 
@@ -5608,7 +6514,7 @@ void DisplayUI::tick() {
                 }
             }
 
-            if (_lilyHomeAnim && st.scr == "home") {
+            if (_lilyHomeAnim && isLilyListScr(st.scr)) {
                 float t = (float)(now - _lilyHomeAnimT0) / (float)_lilyHomeAnimDurMs;
                 if (t >= 1.0f) {
                     t = 1.0f;
@@ -5620,6 +6526,7 @@ void DisplayUI::tick() {
                 drawLilyHomeFrame(st, _lilySelCur, _lilyScrCur, false);
                 return;
             }
+            if (_lilyHomeAnim) _lilyHomeAnim = false;
 
             if (_lilyCardAnim != LilyCardAnimKind::NONE) {
                 float t = (float)(now - _lilyCardAnimT0) / (float)_lilyCardAnimDurMs;
@@ -5711,6 +6618,32 @@ void DisplayUI::tick() {
         }
     }
 
+    // Sleep Timer countdown: 15s smooth fade-out then stop & DISPOFF (0x28)
+    if (_sleepExpireMs != 0 && !_panelSleeping) {
+        int32_t remMs = (int32_t)(_sleepExpireMs - now);
+        if (remMs <= 0) {
+            _sleepExpireMs = 0;
+            _cfg.sleepTimerMin = 0;
+            if (_net && _net->isConnected()) _net->sendStop();
+            if (_player) {
+                _player->endStream();
+                _player->clearTts();
+                _player->setVolume(_sleepStartVol);
+            }
+            _cfg.volume = _sleepStartVol;
+            _panelSleeping = true;
+            if (_tft) {
+                TftLockGuard lock;
+                _tft->writecommand(0x28); // DISPOFF
+            }
+            return;
+        } else if (remMs <= 15000L && (now - _lastSleepFadeMs >= 250UL)) {
+            _lastSleepFadeMs = now;
+            uint8_t faded = (uint8_t)(((uint32_t)_sleepStartVol * (uint32_t)remMs) / 15000UL);
+            if (_player) _player->setVolume(faded);
+        }
+    }
+
     // Idle 1-minute auto-transition from HOME -> Clock & Weather
     if (_screen == Screen::HOME && (!_player || !_player->isPlaying())) {
         if (now - _lastActivityMs >= 60000UL) {
@@ -5741,7 +6674,7 @@ void DisplayUI::tick() {
             _lastPcReqMs = now;
             _net->sendRequestPcStats();
         }
-        if (_net && _net->isConnected() && (now - _lastWeatherReqMs >= 300000UL)) {
+        if (_net && (_net->isConnected() || _net->hasCompanion()) && (now - _lastWeatherReqMs >= 300000UL)) {
             _lastWeatherReqMs = now;
             _net->sendRequestWeather();
         }
@@ -5757,7 +6690,7 @@ void DisplayUI::tick() {
     }
 
     // LilyGO Scanner & Hybrid Native View reactive updates
-    if (_screen == Screen::LILY_SCAN && _lily) {
+    if (_screen == Screen::LILY_SCAN && _lily && !_lilyModePicker) {
         size_t cnt = _lily->getDevices().size();
         bool needRedraw = (cnt != _lilyScanLastCnt);
         if (cnt == 0 && _lily->getSavedIp().length() == 0 &&
@@ -5780,20 +6713,34 @@ void DisplayUI::tick() {
             }
         }
         if (_lily->consumeDisconnected()) {
-            showToast("Đã mất kết nối LilyGO", 1600);
-            showLilyScan();
+            bool wasN16 = _lily->wasN16R8Mode();
+            bool ok = _lily->reconnectLast();
+            if (!ok && wasN16 && _net) {
+                ok = _net->rediscoverCompanion() &&
+                     _lily->connectTo(_net->getCompanionIp(), COMPANION_HSK_TCP_PORT, false);
+            }
+            if (ok) {
+                showToast(wasN16 ? "Đã nối lại N16R8" : "Đã nối lại LilyGO", 1000);
+            } else {
+                showToast(wasN16 ? "Đã mất kết nối N16R8" : "Đã mất kết nối LilyGO", 1600);
+                showLilyScan();
+            }
             return;
         }
         String ttsText;
         if (_lily->consumeAutoTts(ttsText)) {
-            if (_lilyAutoTts && _net && _net->isConnected()) {
-                _net->sendTtsRequest(ttsText, "zh-CN");
+            if (_lilyAutoTts) {
+                if (_lily->isN16R8Mode()) {
+                    _lily->sendTtsCmd(ttsText);
+                } else if (_net && (_net->isConnected() || _net->hasCompanion())) {
+                    _net->sendTtsRequest(ttsText, "zh-CN");
+                }
             }
         }
         if (_lily->consumeBmpChanged()) {
             const LilyState& st = _lily->getState();
             if (!_slideAnimating && _lilyCardAnim == LilyCardAnimKind::NONE &&
-                (st.scr == "front" || st.scr == "back")) {
+                (st.scr == "front" || st.scr == "back" || st.scr == "quiz")) {
                 drawLilyCardContent(st, 0, -1.0f, -1.0f, 0);
                 if (_toastText.length() > 0 && now < _toastExpireMs) {
                     drawToastOverlay();
@@ -5805,10 +6752,14 @@ void DisplayUI::tick() {
         }
         if (_lily->consumeStateChanged() && !_slideAnimating) {
             const LilyState& st = _lily->getState();
+            bool gotToast = false;
             if (st.toast.length() > 0 && st.toast != _lilyLastToast) {
                 _lilyLastToast = st.toast;
                 _toastText = st.toast;
-                _toastExpireMs = now + 1400UL;
+                _toastExpireMs = now + 1800UL;
+                gotToast = true;
+            } else if (st.toast.length() == 0) {
+                _lilyLastToast = "";
             }
 
             uint16_t tgtProg = (st.scr == "done") ? 1000 : st.prog;
@@ -5825,11 +6776,11 @@ void DisplayUI::tick() {
                 _lilyCardGuardMs = now + 160UL;
             }
 
-            if (st.scr == "home") {
-                bool echoHome = (prevScr == "home") &&
+            if (isLilyListScr(st.scr)) {
+                bool echoList = (prevScr == st.scr) &&
                                 ((int)st.cats.size() == _lilyLastCatCount) &&
                                 ((int)st.sel == _lilyHomeTargetSel);
-                if (echoHome) {
+                if (echoList) {
                     if (st.scrOff != _lilyLastScrOff || st.cat != _lilyLastCat) {
                         _lilyLastScrOff = st.scrOff;
                         _lilyLastCat = st.cat;
@@ -5837,13 +6788,18 @@ void DisplayUI::tick() {
                         drawLilyHomeLeftSummary(st, selCat);
                         presentRect(6, 34, 112, 174);
                     }
-                } else if (prevScr.length() > 0 && prevScr != "home") {
+                    if (gotToast) {
+                        drawToastOverlay();
+                        present();
+                    }
+                } else if (prevScr.length() > 0 && prevScr != st.scr) {
                     _lilyCardAnim = LilyCardAnimKind::NONE;
                     _lilyLastScrOff = st.scrOff;
                     _lilyLastCat = st.cat;
                     drawLilyViewAll();
                     drawToastOverlay();
-                    startScreenSlide(-1);
+                    int slideDir = (prevScr == "home" && (st.scr == "quiz_pick" || st.scr == "loop_pick" || st.scr == "reset_pick")) ? 1 : -1;
+                    startScreenSlide(slideDir);
                 } else if (firstState) {
                     _lilyLastScrOff = st.scrOff;
                     _lilyLastCat = st.cat;
@@ -5869,12 +6825,12 @@ void DisplayUI::tick() {
                     }
                     drawLilyBottomBar(st);
                     presentRect(0, 212, TFT_WIDTH, 28);
-                } else if (firstState || prevScr == "home" || prevScr == "empty") {
+                } else if (firstState || prevScr == "home" || prevScr == "loop_pick" || prevScr == "empty") {
                     _lilyHomeAnim = false;
                     _lilyLastHint = st.hint;
                     drawLilyViewAll();
                     drawToastOverlay();
-                    if (prevScr == "home") startScreenSlide(1);
+                    if (prevScr == "home" || prevScr == "loop_pick") startScreenSlide(1);
                     else present();
                 } else {
                     _lilyHomeAnim = false;
@@ -5938,6 +6894,18 @@ void DisplayUI::tick() {
                 drawToastOverlay();
                 present();
             }
+        }
+    }
+
+    // Resolve TikTok single-OK click vs 2xOK 180-deg flip
+    if (_tkOkPending && (now - _tkOkPendingMs) > 320UL) {
+        _tkOkPending = false;
+        if (_screen == Screen::PLAYER && _player && _player->isTikTok()) {
+            _player->setPaused(!_player->isPaused());
+            _player->triggerOSD(OSD_TIMEOUT_MS);
+        } else if (_screen == Screen::TIKTOK_WAIT) {
+            drawTikTokStatusScreen("TikTok Feed", "Đang làm mới feed...");
+            if (_net && _net->isConnected()) _net->sendTikTokAction("refresh");
         }
     }
 

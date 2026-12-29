@@ -82,6 +82,23 @@ public:
         writeData(vcom);
         endWrite();
     }
+
+    void setVerticalScrollArea(uint16_t tfa = 0, uint16_t vsa = 320, uint16_t bfa = 0) {
+        startWrite();
+        writeCommand(0x33); // VSCRDEF
+        writeData((uint8_t)(tfa >> 8)); writeData((uint8_t)(tfa & 0xFF));
+        writeData((uint8_t)(vsa >> 8)); writeData((uint8_t)(vsa & 0xFF));
+        writeData((uint8_t)(bfa >> 8)); writeData((uint8_t)(bfa & 0xFF));
+        endWrite();
+    }
+
+    void setVerticalScrollStart(uint16_t vsp) {
+        if (vsp >= 320) vsp %= 320;
+        startWrite();
+        writeCommand(0x37); // VSCSAD
+        writeData((uint8_t)(vsp >> 8)); writeData((uint8_t)(vsp & 0xFF));
+        endWrite();
+    }
     LGFX_ST7789() {
         {
             auto cfg = _bus_instance.config();
