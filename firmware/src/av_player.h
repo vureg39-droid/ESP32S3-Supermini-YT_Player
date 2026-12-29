@@ -18,6 +18,7 @@ struct StreamMeta {
     bool     isFav;
     bool     portrait;
     bool     isTikTok;
+    bool     isAirPlay;
     uint16_t tkIdx;
     uint16_t tkTotal;
     int8_t   slideDir;
@@ -38,8 +39,11 @@ public:
     bool isLive() const { return _meta.isLive; }
     bool isPortrait() const { return _meta.portrait; }
     bool isTikTok() const { return _meta.isTikTok; }
+    bool isAirPlay() const { return _playing && _meta.isAirPlay; }
     bool isAudioOutputActive() const;
     void setPaused(bool paused);
+    void flushAudio();
+    void updateStreamMeta(const char* title, const char* channel);
     void setMetaFav(bool fav) { _meta.isFav = fav; }
     bool computeSpectrum(float* outBars, int numBars = 32);
 
@@ -53,6 +57,10 @@ public:
     // Controls & OSD
     void setVolume(uint8_t vol);
     uint8_t getVolume() const { return _volume; }
+    void startAlarmRing(uint32_t maxDurationMs = 45000UL);
+    void stopAlarmRing();
+    bool isAlarmRinging() const { return _alarmRinging; }
+    void playShortBeep();
     void triggerOSD(uint32_t durationMs = OSD_TIMEOUT_MS);
     void triggerVolumeOSD(uint32_t durationMs = 1600);
     void prepareTikTokSwipe();
@@ -70,7 +78,9 @@ public:
     uint32_t getAudioClockMs() const;
     uint32_t getElapsedSec() const;
     uint32_t getStreamGen() const { return _meta.streamGen; }
+    uint16_t getAirPlayUnderruns() const { return _airplayUnderruns; }
     const StreamMeta& getMeta() const { return _meta; }
+    StreamMeta getMetaCopy() const;
     float    getBassLevel() const { return _bassPulse; }
 
     void setOSDDrawCallback(void (*cb)(LGFX_ST7789* tft, const AVPlayer* player)) {
@@ -88,7 +98,13 @@ private:
     LGFX_ST7789* _tft = nullptr;
     JPEGDEC      _jpeg;
     StreamMeta   _meta{};
+    mutable portMUX_TYPE _metaMux = portMUX_INITIALIZER_UNLOCKED;
     bool         _initialized = false;
+
+    // Synthesized Alarm / Timer Chime state
+    volatile bool     _alarmRinging = false;
+    volatile uint32_t _alarmStopMs = 0;
+    volatile bool     _shortBeepReq = false;
 
     // PSRAM Video Ring Buffer
     VideoSlot    _videoSlots[VIDEO_RING_SLOTS]{};
@@ -153,6 +169,7 @@ private:
     // Telemetry
     volatile float    _actualFps = 0.0f;
     volatile int32_t  _lastSyncOffsetMs = 0;
+    volatile uint16_t _airplayUnderruns = 0;
     uint32_t          _fpsWindowStartMs = 0;
     uint16_t          _fpsFrameCount = 0;
 

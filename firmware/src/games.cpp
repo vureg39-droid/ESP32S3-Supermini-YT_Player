@@ -312,6 +312,26 @@ void MiniGames::tick() {
     }
 }
 
+void MiniGames::redraw() {
+    if (!_running) return;
+    switch (_game) {
+        case GameId::SNAKE:    snakeDraw();    break;
+        case GameId::TETRIS:   tetrisDraw();   break;
+        case GameId::FLAPPY:   flappyDraw();   break;
+        case GameId::G2048:    g2048Draw();    break;
+        case GameId::BREAKOUT: breakoutDraw(); break;
+        case GameId::DINO:     dinoDraw();     break;
+        case GameId::SHOOTER:  shooterDraw();  break;
+        case GameId::PONG:     pongDraw();     break;
+        case GameId::SOKOBAN:  sokobanDraw();  break;
+        case GameId::CARO:     caroDraw();     break;
+        case GameId::MEMORY:   memoryDraw();   break;
+        case GameId::MINES:    minesDraw();    break;
+        default: break;
+    }
+    if (_present) _present();
+}
+
 // ============================================================================
 // GAME 1: SNAKE (Rắn săn mồi — Nền cỏ xanh lá + Rắn cam trườn mượt 60 FPS)
 // ============================================================================
@@ -407,7 +427,7 @@ void MiniGames::snakeInput(BtnEvent ev, bool isRepeat) {
 
 void MiniGames::snakeTick(uint32_t now) {
     if (_paused || _gameOver) return;
-    if (_snBonusActive && now >= _snBonusExpireMs) {
+    if (_snBonusActive && (int32_t)(now - _snBonusExpireMs) >= 0) {
         _snBonusActive = false;
     }
 

@@ -26,6 +26,7 @@ enum PacketType : uint8_t {
     PKT_PC_QUICK_DATA = 0x13,
     PKT_TTS_PCM       = 0x14,
     PKT_TIKTOK_DATA   = 0x15,
+    PKT_AIRPLAY_META  = 0x16,   // Internal: N16R8 AirPlay track title/artist/vol update
 
     // ESP32 -> Server
     PKT_HELLO         = 0x80,

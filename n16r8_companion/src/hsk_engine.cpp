@@ -186,7 +186,18 @@ bool HskEngine::loadSrs() {
         }
         f.close();
     }
+    recomputeMasteredLocked();
     return true;
+}
+
+void HskEngine::recomputeMasteredLocked() {
+    uint32_t m = 0;
+    if (_srs && _cardCount > 0) {
+        for (uint32_t i = 0; i < _cardCount; ++i) {
+            if (_srs[i].reps > 0) m++;
+        }
+    }
+    _masteredCache = m;
 }
 
 void HskEngine::saveSrs() {
@@ -220,6 +231,7 @@ bool HskEngine::resetSrs(uint8_t catIdx, bool notify) {
         _quizScore = 0;
     }
     _curCard = 0;
+    recomputeMasteredLocked();
     saveSrs();
     if (notify && _clientConnected && (_scr == "home" || _scr == "reset_pick")) {
         sendState(false);
@@ -247,12 +259,7 @@ uint16_t HskEngine::todayDay() const {
 }
 
 uint32_t HskEngine::masteredCount() const {
-    if (!_srs || _cardCount == 0) return 0;
-    uint32_t m = 0;
-    for (uint32_t i = 0; i < _cardCount; ++i) {
-        if (_srs[i].reps > 0) m++;
-    }
-    return m;
+    return _masteredCache;
 }
 
 void HskEngine::deckCounts(uint8_t catIdx, uint32_t& outRevDue, uint32_t& outNewLeft, uint32_t& outTot) const {
@@ -330,7 +337,6 @@ void HskEngine::cancelTtsStream() {
     _ttsStreamStartMs = 0;
     _pendingTtsActive = false;
     _pendingTtsText = "";
-    setTtsPrefetchPaused(false);
 }
 
 void HskEngine::startTtsForText(const String& text) {
@@ -348,7 +354,6 @@ void HskEngine::startTtsForText(const String& text) {
         _ttsStreamStartMs = 0;
         setTtsPrefetchPaused(true);
         pumpTtsStream(millis());
-        setTtsPrefetchPaused(isStreamingTts());
     } else {
         requestTtsPriority("zh-CN", text);
         _pendingTtsText = text;
@@ -589,6 +594,7 @@ bool HskEngine::sendState(bool autoTts, const char* toastMsg) {
         doc["new"] = 0;
         doc["prog"] = 1000;
     } else {
+        if (_curCard >= _cardCount) _curCard = 0;
         uint32_t revD = 0, newL = 0, tot = 0;
         deckCounts(modeCat, revD, newL, tot);
         const HskCardRec& c = _cards[_curCard];
@@ -746,6 +752,7 @@ void HskEngine::advanceAutoLoop(uint32_t nowMs) {
     _autoLoopNextMs = 0;
 
     if (_scr == "front") {
+        if (_curCard >= _cardCount) _curCard = 0;
         _scr = "example";
         sendState(false);
         String ex(_tsvBuf + _cards[_curCard].exZhOff);
@@ -777,6 +784,7 @@ void HskEngine::handleCommand(const String& cmd, int32_t arg, const String& text
     }
     if (cmd == "tts") {
         if (!isReady()) return;
+        if (_curCard >= _cardCount) _curCard = 0;
         String phrase = textArg;
         if (phrase.isEmpty()) phrase = String(_tsvBuf + _cards[_curCard].hzOff);
         startTtsForText(phrase);
@@ -985,7 +993,9 @@ void HskEngine::handleCommand(const String& cmd, int32_t arg, const String& text
     } else if (cmd == "grade") {
         _autoLoop = false;
         cancelTtsStream();
+        if (_curCard >= _cardCount) _curCard = 0;
         HskSrsRec& s = _srs[_curCard];
+        bool wasMastered = (s.reps > 0);
         uint16_t today = todayDay();
         if (s.reps == 0) _newToday++;
         else             _revToday++;
@@ -1008,6 +1018,9 @@ void HskEngine::handleCommand(const String& cmd, int32_t arg, const String& text
             s.intervalDays = kGoodIntervals[idx];
             s.dueDay = (uint16_t)(today + s.intervalDays);
         }
+        bool nowMastered = (s.reps > 0);
+        if (!wasMastered && nowMastered) _masteredCache++;
+        else if (wasMastered && !nowMastered && _masteredCache > 0) _masteredCache--;
         _srsDirty = true;
         _srsDirtyMs = millis();
 
@@ -1085,7 +1098,6 @@ void HskEngine::tick() {
     }
 
     pumpTtsStream(now);
-    setTtsPrefetchPaused(isStreamingTts());
     if (_scr == "quiz" && _quizResult >= 0 && _quizNextAtMs > 0 && (int32_t)(now - _quizNextAtMs) >= 0) {
         _quizNextAtMs = 0;
         startQuizRound();
@@ -1158,6 +1170,7 @@ bool HskEngine::reloadSrsFromFlash() {
     f.read((uint8_t*)_srs, bytes);
     f.close();
     _srsDirty = false;
+    recomputeMasteredLocked();
     return true;
 }
 

@@ -12,12 +12,14 @@
 #include "web_portal.h"
 #include "hsk_engine.h"
 #include "tts_synth.h"
+#include "airplay_receiver.h"
 
-static CompanionStore store;
-static HttpsWorker    httpsWorker;
-static OledDashboard  oled;
-static WebPortal      portal;
-static HskEngine      hskEngine;
+static CompanionStore  store;
+static HttpsWorker     httpsWorker;
+static OledDashboard   oled;
+static WebPortal       portal;
+static HskEngine       hskEngine;
+static AirPlayReceiver airplay;
 
 static WiFiUDP teleUdp;
 static WiFiUDP discUdp;
@@ -107,7 +109,7 @@ void setup() {
     pinMode(BOOT_BTN_PIN, INPUT_PULLUP);
     store.begin();
     httpsWorker.begin(&store);
-    oled.begin(&store, &httpsWorker, &hskEngine);
+    oled.begin(&store, &httpsWorker, &hskEngine, &airplay);
 
     connectWifi();
     if (MDNS.begin(COMPANION_MDNS)) {
@@ -119,9 +121,12 @@ void setup() {
     discUdp.begin(COMPANION_DISC_UDP_PORT);
     initTtsSynth();
     hskEngine.begin();
-    httpsWorker.setBusyCheck([]() -> bool { return hskEngine.isStreamingTts(); });
+    airplay.begin();
+    airplay.startTask();
+    httpsWorker.setBusyCheck([]() -> bool { return hskEngine.isStreamingTts() || airplay.isActive(); });
     httpsWorker.startTask();
-    portal.begin(&store, &httpsWorker, &oled, &hskEngine, triggerWifiPortal);
+    portal.begin(&store, &httpsWorker, &oled, &hskEngine, &airplay, triggerWifiPortal);
+    s_needNetRefresh = false; // Initial connectWifi() already registered mDNS above
 }
 
 static void maintainWifi(uint32_t nowMs) {
@@ -133,6 +138,7 @@ static void maintainWifi(uint32_t nowMs) {
             MDNS.end();
             if (MDNS.begin(COMPANION_MDNS)) {
                 MDNS.addService("http", "tcp", COMPANION_HTTP_PORT);
+                airplay.registerMdns();
             }
             lastPcProbeMs = 0;
             Serial.printf("[WIFI] Link ready IP=%s RSSI=%d\n",
@@ -140,7 +146,7 @@ static void maintainWifi(uint32_t nowMs) {
         }
         return;
     }
-    if (nowMs - lastReconnectMs >= 15000UL) {
+    if (nowMs - lastReconnectMs >= 10000UL) {
         lastReconnectMs = nowMs;
         Serial.println("[WIFI] Link lost, reconnecting...");
         WiFi.reconnect();
@@ -151,6 +157,7 @@ static void handleBootButton(uint32_t nowMs) {
     static bool lastBtn = true;
     static uint32_t lastDebounceMs = 0;
     static uint32_t pressStartMs = 0;
+    static uint32_t lastProgressMs = 0;
     static bool longTriggered = false;
     bool cur = digitalRead(BOOT_BTN_PIN);
     if (cur != lastBtn && (nowMs - lastDebounceMs > 40)) {
@@ -158,14 +165,26 @@ static void handleBootButton(uint32_t nowMs) {
         lastBtn = cur;
         if (cur == LOW) {
             pressStartMs = nowMs;
+            lastProgressMs = 0;
             longTriggered = false;
-        } else if (!longTriggered && pressStartMs > 0) {
-            uint32_t dur = nowMs - pressStartMs;
-            if (dur < 2500UL) oled.cycleButtonPage();
+        } else {
+            oled.clearBootHoldProgress();
+            if (!longTriggered && pressStartMs > 0) {
+                uint32_t dur = nowMs - pressStartMs;
+                if (dur < 1500UL) oled.cycleButtonPage();
+            }
+            pressStartMs = 0;
         }
-    } else if (cur == LOW && !longTriggered && pressStartMs > 0 && (nowMs - pressStartMs >= 3000UL)) {
-        longTriggered = true;
-        triggerWifiPortal();
+    } else if (cur == LOW && !longTriggered && pressStartMs > 0) {
+        uint32_t held = nowMs - pressStartMs;
+        if (held >= 5000UL) {
+            longTriggered = true;
+            oled.clearBootHoldProgress();
+            triggerWifiPortal();
+        } else if (held >= 1000UL && (lastProgressMs == 0 || (nowMs - lastProgressMs >= 120UL))) {
+            lastProgressMs = nowMs;
+            oled.showBootHoldProgress(held, 5000UL);
+        }
     }
 }
 
@@ -180,7 +199,7 @@ static void sendCompanionHelloTo(const IPAddress& ip, uint16_t port) {
 }
 
 static void probePcServer(uint32_t nowMs) {
-    if (WiFi.status() != WL_CONNECTED || hskEngine.isStreamingTts()) return;
+    if (WiFi.status() != WL_CONNECTED || hskEngine.isStreamingTts() || airplay.isActive()) return;
     bool online = oled.isPcOnline();
     bool hasTele = oled.hasLiveTelemetry(nowMs);
     uint32_t interval = online ? (hasTele ? 30000UL : 10000UL) : 5000UL;
@@ -245,6 +264,7 @@ void loop() {
             buf[n] = '\0';
             bool canReply = (WiFi.status() == WL_CONNECTED || WiFi.getMode() == WIFI_AP || WiFi.getMode() == WIFI_AP_STA);
             if (strncmp(buf, "ESPYT_COMPANION_DISCOVER", 24) == 0 && canReply) {
+                airplay.noteSuperMiniIp(discUdp.remoteIP());
                 sendCompanionHelloTo(discUdp.remoteIP(), discUdp.remotePort());
             } else if (strncmp(buf, "ESPYT_SERVER:", 13) == 0 && WiFi.status() == WL_CONNECTED) {
                 lastPcIp = discUdp.remoteIP();
@@ -259,6 +279,14 @@ void loop() {
 
     portal.handleClient();
     hskEngine.tick();
+    {
+        static bool s_lastTtsPaused = false;
+        bool wantPause = hskEngine.isStreamingTts() || airplay.isActive();
+        if (wantPause != s_lastTtsPaused) {
+            s_lastTtsPaused = wantPause;
+            setTtsPrefetchPaused(wantPause);
+        }
+    }
     if (!hskEngine.isStreamingTts()) {
         oled.tick(now);
     }

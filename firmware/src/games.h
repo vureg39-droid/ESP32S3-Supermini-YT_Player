@@ -33,6 +33,7 @@ public:
     // Returns false if user pressed BACK to exit the game
     bool handleButton(BtnEvent ev, bool isRepeat);
     void tick();
+    void redraw();
 
     uint32_t getBestScore(GameId id) const;
     static const char* getGameTitle(GameId id);

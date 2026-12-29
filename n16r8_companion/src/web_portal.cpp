@@ -199,11 +199,12 @@ async function resetWifi(){
 loadAll();setInterval(()=>{if(!isUploading)loadAll()},8000);
 </script></body></html>)HTML";
 
-void WebPortal::begin(CompanionStore* store, HttpsWorker* https, OledDashboard* oled, HskEngine* hsk, void (*onWifiReset)()) {
-    _store = store;
-    _https = https;
-    _oled  = oled;
-    _hsk   = hsk;
+void WebPortal::begin(CompanionStore* store, HttpsWorker* https, OledDashboard* oled, HskEngine* hsk, AirPlayReceiver* airplay, void (*onWifiReset)()) {
+    _store   = store;
+    _https   = https;
+    _oled    = oled;
+    _hsk     = hsk;
+    _airplay = airplay;
     _onWifiReset = onWifiReset;
     if (!_upBuf) {
         _upBuf = (uint8_t*)ps_malloc(UP_BUF_SZ);
@@ -212,6 +213,7 @@ void WebPortal::begin(CompanionStore* store, HttpsWorker* https, OledDashboard* 
 
     _srv.on("/", HTTP_GET, [this]() { handleRoot(); });
     _srv.on("/api/status", HTTP_GET, [this]() { handleStatus(); });
+    _srv.on("/api/airplay/debug", HTTP_GET, [this]() { handleAirPlayDebug(); });
     _srv.on("/api/oled", HTTP_POST, [this]() { handleOledSet(); });
     _srv.on("/api/weather", HTTP_GET, [this]() { handleWeatherGet(); });
     _srv.on("/api/weather/city", HTTP_POST, [this]() { handleWeatherCity(); });
@@ -256,6 +258,9 @@ void WebPortal::handleStatus() {
     PcLiveTelemetry t = _oled->getTelemetryCopy();
     bool pcOn = _oled->isPcOnline();
     bool hskLinked = (_hsk && _hsk->isClientConnected());
+    bool apActive  = (_airplay && _airplay->isActive());
+    bool apConn    = (_airplay && (_airplay->isClientConnected() || apActive));
+    bool apLinked  = (_airplay && _airplay->isBridgeLinked());
     JsonDocument doc;
     doc["online"]      = true;
     doc["ip"]          = (WiFi.getMode() == WIFI_AP) ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
@@ -273,10 +278,47 @@ void WebPortal::handleStatus() {
     doc["pc_online"]   = pcOn;
     doc["pc_host"]     = t.host;
     doc["hsk_linked"]  = hskLinked;
-    doc["esp_online"]  = (pcOn && t.espOnline) || hskLinked;
+    doc["airplay_connected"] = apConn;
+    doc["airplay_active"]    = apActive;
+    doc["airplay_linked"]    = apLinked;
+    doc["airplay_name"]      = AIRPLAY_DEVICE_NAME;
+    doc["airplay_title"]     = _airplay ? _airplay->getTitle() : String("");
+    doc["airplay_artist"]    = _airplay ? _airplay->getArtist() : String("");
+    doc["airplay_vol"]       = _airplay ? _airplay->getVolume() : 0;
+    doc["airplay_rx_pkts"]   = _airplay ? _airplay->getRxPkts() : 0;
+    doc["airplay_drop_pkts"] = _airplay ? _airplay->getDropPkts() : 0;
+    doc["airplay_resend_req"]   = _airplay ? _airplay->getResendReqCount() : 0;
+    doc["airplay_resend_rx"]    = _airplay ? _airplay->getResendRxCount() : 0;
+    doc["airplay_pcm_ms"]       = _airplay ? _airplay->getPcmBufferMs() : 0;
+    doc["airplay_s3_buf_pct"]   = _airplay ? _airplay->getS3BufPct() : 0;
+    doc["airplay_s3_underruns"] = _airplay ? _airplay->getS3Underruns() : 0;
+    doc["esp_online"]  = (pcOn && t.espOnline) || hskLinked || apLinked;
     String out;
     serializeJson(doc, out);
     _srv.send(200, "application/json; charset=utf-8", out);
+}
+
+void WebPortal::handleAirPlayDebug() {
+    if (!_airplay) {
+        _srv.send(200, "text/plain; charset=utf-8", "AirPlay disabled\n");
+        return;
+    }
+    String out;
+    out.reserve(1280);
+    out += "name="; out += AIRPLAY_DEVICE_NAME;
+    out += " client_connected="; out += (_airplay->isClientConnected() ? "1" : "0");
+    out += " streaming="; out += (_airplay->isActive() ? "1" : "0");
+    out += " s3_linked="; out += (_airplay->isBridgeLinked() ? "1" : "0");
+    out += " rx_pkts="; out += String(_airplay->getRxPkts());
+    out += " drop_pkts="; out += String(_airplay->getDropPkts());
+    out += " resend_req="; out += String(_airplay->getResendReqCount());
+    out += " resend_rx="; out += String(_airplay->getResendRxCount());
+    out += " pcm_ms="; out += String(_airplay->getPcmBufferMs());
+    out += " s3_buf_pct="; out += String(_airplay->getS3BufPct());
+    out += " s3_underruns="; out += String(_airplay->getS3Underruns());
+    out += "\n---\n";
+    out += _airplay->getDebugLog();
+    _srv.send(200, "text/plain; charset=utf-8", out);
 }
 
 void WebPortal::handleOledSet() {
@@ -434,7 +476,14 @@ void WebPortal::handleOfflineStream() {
     uint8_t adp[132];
     int16_t pcm[256];
     uint32_t lastWriteMs = millis();
+    uint32_t lastTickMs = lastWriteMs;
     while (f.available() >= 132 && client.connected()) {
+        if (_airplay && _airplay->isActive()) break;
+        uint32_t now = millis();
+        if (_oled && (now - lastTickMs >= 1000UL)) {
+            lastTickMs = now;
+            _oled->tick(now);
+        }
         if (f.read(adp, 132) != 132) break;
         CompanionStore::decodeAdpcmBlock(adp, pcm);
         size_t sent = 0;

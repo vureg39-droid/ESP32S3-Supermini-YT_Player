@@ -29,10 +29,11 @@ static String urlEncodeUtf8(const String& s) {
 bool WifiStreamClient::begin(AVPlayer* player) {
     _player = player;
     _compMtx     = xSemaphoreCreateMutex();
+    _discMtx     = xSemaphoreCreateMutex();
     _evtQueue    = xQueueCreate(24, sizeof(NetEvent*));
     _thumbQueue  = xQueueCreate(20, sizeof(ThumbPacket*));
     _txQueue     = xQueueCreate(24, sizeof(TxItem*));
-    if (!_compMtx || !_evtQueue || !_thumbQueue || !_txQueue) return false;
+    if (!_compMtx || !_discMtx || !_evtQueue || !_thumbQueue || !_txQueue) return false;
     _rxBuf = (uint8_t*)heap_caps_malloc(65536, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!_rxBuf) _rxBuf = (uint8_t*)malloc(65536);
     _sockBuf   = (uint8_t*)malloc(16384);
@@ -50,7 +51,20 @@ bool WifiStreamClient::begin(AVPlayer* player) {
     prefs.begin("ytplayer", true);
     String cachedIp = prefs.getString("srv_ip", "");
     _companionIp = prefs.getString("comp_ip", "");
+    if (_routerSsid.isEmpty()) {
+        _routerSsid = prefs.getString("sta_ssid", "");
+        _routerPass = prefs.getString("sta_pass", "");
+    }
     prefs.end();
+
+    if (_routerSsid.isEmpty() && WiFi.status() == WL_CONNECTED &&
+        WiFi.SSID().length() > 0 && WiFi.SSID() != "N16R8-Direct") {
+        wifi_config_t cfg{};
+        if (esp_wifi_get_config(WIFI_IF_STA, &cfg) == ESP_OK && cfg.sta.ssid[0] != '\0') {
+            _routerSsid = String(reinterpret_cast<const char*>(cfg.sta.ssid));
+            _routerPass = String(reinterpret_cast<const char*>(cfg.sta.password));
+        }
+    }
 
     // Prefer last discovered/configured PC IP first, then fallback to default SERVER_HOST
     if (cachedIp.length() > 0) {
@@ -116,12 +130,16 @@ void WifiStreamClient::ensureWifi() {
 
     static uint32_t lastRetryMs = 0;
     uint32_t now = millis();
-    if (now - lastRetryMs > 4000) {
+    if (now - lastRetryMs >= 8000UL) {
         lastRetryMs = now;
         _wifiFailCount++;
-        WiFi.disconnect(false);
-        if ((_wifiFailCount % 4) == 0) {
+        if (WiFi.status() != WL_IDLE_STATUS) {
+            WiFi.disconnect(false);
+        }
+        if (_wifiFailCount >= 4 && (_wifiFailCount % 4) == 0) {
             WiFi.begin("N16R8-Direct", "12345678");
+        } else if (_routerSsid.length() > 0) {
+            WiFi.begin(_routerSsid.c_str(), _routerPass.c_str());
         } else {
             WiFi.begin(); // Reconnect using WiFiManager NVS credentials
         }
@@ -198,11 +216,13 @@ bool WifiStreamClient::discoverServer() {
     _udp.stop();
 
     if (foundPc) {
+        if (_compMtx) xSemaphoreTake(_compMtx, portMAX_DELAY);
         _serverIp = pcIp;
         _serverPort = pcPort;
+        if (_compMtx) xSemaphoreGive(_compMtx);
         Preferences prefs;
         prefs.begin("ytplayer", false);
-        prefs.putString("srv_ip", _serverIp);
+        prefs.putString("srv_ip", pcIp);
         prefs.end();
         if (connectTcp()) return true;
     }
@@ -214,11 +234,15 @@ bool WifiStreamClient::discoverServer() {
     prefs.end();
     if (cachedIp.isEmpty() && strlen(SERVER_HOST) > 0) cachedIp = SERVER_HOST;
     if (cachedIp.length() > 0) {
+        if (_compMtx) xSemaphoreTake(_compMtx, portMAX_DELAY);
         _serverIp = cachedIp;
         _serverPort = SERVER_TCP_PORT;
+        if (_compMtx) xSemaphoreGive(_compMtx);
         if (connectTcp()) return true;
     }
+    if (_compMtx) xSemaphoreTake(_compMtx, portMAX_DELAY);
     _serverIp = "";
+    if (_compMtx) xSemaphoreGive(_compMtx);
     return false;
 }
 
@@ -399,6 +423,21 @@ String WifiStreamClient::getCompanionIp() const {
     return copy;
 }
 
+String WifiStreamClient::getServerIp() const {
+    if (!_compMtx) return _serverIp;
+    xSemaphoreTake(_compMtx, portMAX_DELAY);
+    String copy = _serverIp;
+    xSemaphoreGive(_compMtx);
+    return copy;
+}
+
+void WifiStreamClient::setRouterCredentials(const String& ssid, const String& pass) {
+    if (ssid.length() > 0 && ssid != "N16R8-Direct") {
+        _routerSsid = ssid;
+        _routerPass = pass;
+    }
+}
+
 bool WifiStreamClient::writePacketDirect(uint8_t type, const void* data, uint32_t len, uint32_t ptsMs) {
     if (!_tcp.connected()) return false;
     PacketHeader hdr{PROTO_MAGIC, type, 0, ptsMs, len};
@@ -468,8 +507,14 @@ bool WifiStreamClient::discoverCompanion() {
         xSemaphoreGive(_compMtx);
         return true;
     }
+    if (_discMtx && xSemaphoreTake(_discMtx, pdMS_TO_TICKS(2000)) != pdTRUE) {
+        return hasCompanion();
+    }
     WiFiUDP probe;
-    if (!probe.begin(8897) && !probe.begin(8898)) return false;
+    if (!probe.begin(8893) && !probe.begin(8894)) {
+        if (_discMtx) xSemaphoreGive(_discMtx);
+        return false;
+    }
 
     IPAddress bcast(255, 255, 255, 255);
     IPAddress local = WiFi.localIP();
@@ -480,9 +525,9 @@ bool WifiStreamClient::discoverCompanion() {
     String foundIp;
     uint32_t t0 = millis();
     uint32_t lastSend = 0;
-    while (millis() - t0 < 550UL) {
+    while (millis() - t0 < 350UL) {
         uint32_t now = millis();
-        if (lastSend == 0 || (now - lastSend >= 180UL)) {
+        if (lastSend == 0 || (now - lastSend >= 160UL)) {
             lastSend = now;
             probe.beginPacket(dirBcast, 8896);
             probe.print("ESPYT_COMPANION_DISCOVER");
@@ -515,7 +560,7 @@ bool WifiStreamClient::discoverCompanion() {
     if (!found) {
         static bool s_mdnsInit = false;
         if (!s_mdnsInit) s_mdnsInit = MDNS.begin("s3mini");
-        IPAddress mdnsIp = MDNS.queryHost("n16r8", 1000);
+        IPAddress mdnsIp = MDNS.queryHost("n16r8", 600);
         if (mdnsIp != IPAddress(0, 0, 0, 0)) {
             foundIp = mdnsIp.toString();
             found = true;
@@ -534,6 +579,7 @@ bool WifiStreamClient::discoverCompanion() {
         prefs.end();
         Serial.printf("[COMP] N16R8 Companion ready at %s\n", foundIp.c_str());
     }
+    if (_discMtx) xSemaphoreGive(_discMtx);
     return found;
 }
 
@@ -666,6 +712,14 @@ void WifiStreamClient::serviceOfflineCompanion() {
                     uint32_t t0 = millis();
                     while (!_stopOfflineAudio && WiFi.status() == WL_CONNECTED &&
                            http.connected() && (rem > 0 || rem == -1) && (millis() - t0 < 5000)) {
+                        if (_apWakeFd >= 0) {
+                            char wk[20]{};
+                            int wn = lwip_recv(_apWakeFd, wk, sizeof(wk) - 1, MSG_PEEK | MSG_DONTWAIT);
+                            if (wn >= 14 && strncmp(wk, "ESPYT_AIRPLAY:", 14) == 0) {
+                                _stopOfflineAudio = true;
+                                break;
+                            }
+                        }
                         if (_player->getAudioBufferPct() > 75) {
                             vTaskDelay(pdMS_TO_TICKS(25));
                             t0 = millis();
@@ -699,22 +753,329 @@ void WifiStreamClient::serviceOfflineCompanion() {
     }
 }
 
+bool WifiStreamClient::initAirPlayWakeSocket() {
+    if (_apWakeFd >= 0) return true;
+    int fd = lwip_socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return false;
+    int reuse = 1;
+    lwip_setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    struct sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(AIRPLAY_WAKE_UDP_PORT);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (lwip_bind(fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
+        lwip_close(fd);
+        return false;
+    }
+    int flags = lwip_fcntl(fd, F_GETFL, 0);
+    lwip_fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    _apWakeFd = fd;
+    return true;
+}
+
+bool WifiStreamClient::sendAirPlayBridgeCmd(uint8_t type, const void* data, uint16_t len) {
+    if (!_apTcp.connected()) return false;
+    struct __attribute__((packed)) {
+        uint16_t magic;
+        uint8_t  type;
+        uint8_t  flags;
+        uint16_t len;
+    } hdr{0xA55A, type, 0, len};
+    if (_apTcp.write((const uint8_t*)&hdr, sizeof(hdr)) != sizeof(hdr)) return false;
+    if (len > 0 && data) {
+        if (_apTcp.write((const uint8_t*)data, len) != len) return false;
+    }
+    return true;
+}
+
+void WifiStreamClient::disconnectAirPlay() {
+    _apCooldownUntilMs = millis() + 2500UL;
+    _apWantDisconnect = true;
+}
+
+void WifiStreamClient::sendAirPlayVolume(uint8_t vol) {
+    _apPendingVol = (vol > 100) ? 100 : vol;
+    _apWantVolSend = true;
+}
+
+void WifiStreamClient::closeAirPlayBridge(bool pushEndEvent) {
+    if (_apTcp.connected()) {
+        _apTcp.stop();
+    }
+    bool wasAirPlay = _apActive || (_player && _player->isAirPlay());
+    _apActive = false;
+    _apHdrPos = 0;
+    _apNeed = 0;
+    _apGot = 0;
+    _apHasCarry = false;
+    if (pushEndEvent && wasAirPlay && _player) {
+        _player->endStream();
+        pushEvent(PKT_STREAM_END, nullptr, 0);
+    }
+}
+
+void WifiStreamClient::handleAirPlayMetaJson(const uint8_t* payload, uint16_t len, bool /*isStart*/) {
+    if (!_player || !payload || len == 0) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, payload, len)) return;
+    const char* title = doc["title"] | "AirPlay Audio";
+    const char* artist = doc["artist"] | "iPhone · Airplay-S3";
+    _player->updateStreamMeta(title, artist);
+    if (doc["vol"].is<int>()) {
+        uint8_t vol = (uint8_t)constrain(doc["vol"].as<int>(), 0, 100);
+        _player->setVolume(vol);
+    }
+    pushEvent(PKT_AIRPLAY_META, payload, len);
+}
+
+bool WifiStreamClient::feedAirPlayBytes(const uint8_t* data, uint32_t len) {
+    uint32_t pos = 0;
+    while (pos < len) {
+        if (_apNeed == 0) {
+            uint8_t need = (uint8_t)(6 - _apHdrPos);
+            uint32_t take = (len - pos < need) ? (len - pos) : need;
+            memcpy(_apHdrBuf + _apHdrPos, data + pos, take);
+            _apHdrPos += (uint8_t)take;
+            pos += take;
+
+            if (_apHdrPos == 6) {
+                uint16_t magic = (uint16_t)_apHdrBuf[0] | ((uint16_t)_apHdrBuf[1] << 8);
+                uint8_t  type  = _apHdrBuf[2];
+                uint16_t plen  = (uint16_t)_apHdrBuf[4] | ((uint16_t)_apHdrBuf[5] << 8);
+                _apHdrPos = 0;
+                if (magic != 0xA55A || plen > 8192U) {
+                    Serial.printf("[AIRPLAY] Bad bridge magic=0x%04X len=%u\n", magic, plen);
+                    return false;
+                }
+                _apType = type;
+                _apNeed = plen;
+                _apGot = 0;
+                _apHasCarry = false;
+
+                if (plen == 0) {
+                    if (type == 0x05) { // AP_MSG_FLUSH
+                        if (_player) _player->flushAudio();
+                    } else if (type == 0x06) { // AP_MSG_STOP
+                        return false;
+                    } else if (type == 0x07) { // AP_MSG_PING
+                        sendAirPlayBridgeCmd(0x83, nullptr, 0);
+                    }
+                }
+            }
+        } else if (_apType == 0x02) { // AP_MSG_PCM (stream directly without extra RAM)
+            uint32_t rem = _apNeed - _apGot;
+            uint32_t take = (len - pos < rem) ? (len - pos) : rem;
+            if (_player && take > 0) {
+                const uint8_t* ptr = data + pos;
+                uint32_t n = take;
+                if (_apHasCarry) {
+                    uint8_t pair[2] = {_apPcmCarry, ptr[0]};
+                    _player->pushAudioPCM(pair, 2, 0);
+                    _apHasCarry = false;
+                    ptr++;
+                    n--;
+                }
+                uint32_t even = n & ~1U;
+                if (even > 0) {
+                    _player->pushAudioPCM(ptr, even, 0);
+                }
+                if (n & 1U) {
+                    _apPcmCarry = ptr[even];
+                    _apHasCarry = true;
+                }
+            }
+            _apGot += (uint16_t)take;
+            pos += take;
+            if (_apGot == _apNeed) {
+                _apNeed = 0;
+                _apGot = 0;
+                _apHasCarry = false;
+            }
+        } else {
+            uint32_t rem = _apNeed - _apGot;
+            uint32_t take = (len - pos < rem) ? (len - pos) : rem;
+            if (_apGot < sizeof(_apMetaBuf)) {
+                uint32_t space = sizeof(_apMetaBuf) - _apGot;
+                uint32_t cp = (take < space) ? take : space;
+                memcpy(_apMetaBuf + _apGot, data + pos, cp);
+            }
+            _apGot += (uint16_t)take;
+            pos += take;
+            if (_apGot == _apNeed) {
+                uint16_t validLen = (_apNeed < sizeof(_apMetaBuf)) ? _apNeed : (uint16_t)(sizeof(_apMetaBuf) - 1);
+                if (_apType == 0x01 || _apType == 0x03) {
+                    handleAirPlayMetaJson(_apMetaBuf, validLen, _apType == 0x01);
+                } else if (_apType == 0x04 && _apNeed >= 1) {
+                    uint8_t vol = (_apMetaBuf[0] > 100) ? 100 : _apMetaBuf[0];
+                    if (_player) _player->setVolume(vol);
+                    char jb[24];
+                    int jl = snprintf(jb, sizeof(jb), "{\"vol\":%u}", (unsigned)vol);
+                    pushEvent(PKT_AIRPLAY_META, (const uint8_t*)jb, (uint32_t)jl);
+                }
+                _apNeed = 0;
+                _apGot = 0;
+            }
+        }
+    }
+    return true;
+}
+
+bool WifiStreamClient::serviceAirPlay() {
+    initAirPlayWakeSocket();
+    uint32_t now = millis();
+
+    if (_apWantDisconnect) {
+        _apWantDisconnect = false;
+        if (_apTcp.connected()) {
+            sendAirPlayBridgeCmd(0x81, nullptr, 0); // AP_CMD_DISCONNECT
+            _apTcp.flush();
+        }
+        closeAirPlayBridge(false);
+        return false;
+    }
+
+    // Drain AirPlay wake beacons on UDP :8898
+    if (_apWakeFd >= 0) {
+        for (int i = 0; i < 4; ++i) {
+            char buf[96]{};
+            int n = lwip_recv(_apWakeFd, buf, sizeof(buf) - 1, MSG_DONTWAIT);
+            if (n <= 0) break;
+            buf[n] = '\0';
+            if (!_apActive && (int32_t)(now - _apCooldownUntilMs) >= 0 &&
+                strncmp(buf, "ESPYT_AIRPLAY:", 14) == 0) {
+                char* colon = strchr(buf + 14, ':');
+                if (colon) {
+                    *colon = '\0';
+                    const char* ipStr = buf + 14;
+                    uint16_t port = (uint16_t)atoi(colon + 1);
+                    if (port == 0) port = AIRPLAY_BRIDGE_TCP_PORT;
+
+                    if (_tcp.connected() && _player && _player->isPlaying() && !_player->isAirPlay()) {
+                        writePacketDirect(PKT_STOP_REQ, nullptr, 0);
+                        _player->endStream();
+                    }
+                    _stopOfflineAudio = true;
+                    _needOfflineAudio = false;
+
+                    _apTcp.setTimeout(1);
+                    if (_apTcp.connect(ipStr, port, 400)) {
+                        _apTcp.setNoDelay(true);
+                        int fd = _apTcp.fd();
+                        if (fd >= 0) {
+                            int rcvBuf = 32768;
+                            int ka = 1, kaIdle = 6, kaIntvl = 2, kaCnt = 3;
+                            setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvBuf, sizeof(rcvBuf));
+                            setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &ka, sizeof(ka));
+                            setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &kaIdle, sizeof(kaIdle));
+                            setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &kaIntvl, sizeof(kaIntvl));
+                            setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &kaCnt, sizeof(kaCnt));
+                        }
+                        _apActive = true;
+                        _apLastRxMs = millis();
+                        _apLastStatMs = _apLastRxMs;
+                        _apHdrPos = 0;
+                        _apNeed = 0;
+                        _apGot = 0;
+                        _apHasCarry = false;
+                        Serial.printf("[AIRPLAY] Auto-connected to %s:%u\n", ipStr, port);
+
+                        StreamMeta meta{};
+                        strlcpy(meta.id, "airplay", sizeof(meta.id));
+                        strlcpy(meta.title, "AirPlay Audio", sizeof(meta.title));
+                        strlcpy(meta.channel, "iPhone · Airplay-S3", sizeof(meta.channel));
+                        meta.audioOnly = true;
+                        meta.isLive = true;
+                        meta.isAirPlay = true;
+                        if (_player) _player->beginStream(meta);
+                        pushEvent(PKT_STREAM_START, nullptr, 0);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!_apActive) return false;
+
+    if (!_apTcp.connected()) {
+        Serial.println("[AIRPLAY] Bridge TCP closed");
+        closeAirPlayBridge(true);
+        return false;
+    }
+
+    if ((int32_t)(now - _apLastRxMs) >= 10500L) {
+        Serial.println("[AIRPLAY] Bridge heartbeat timeout");
+        closeAirPlayBridge(true);
+        return false;
+    }
+
+    if (_apWantVolSend) {
+        _apWantVolSend = false;
+        uint8_t v = _apPendingVol;
+        sendAirPlayBridgeCmd(0x82, &v, 1); // AP_CMD_VOL
+    }
+
+    if (_player && (int32_t)(now - _apLastStatMs) >= 500L) {
+        _apLastStatMs = now;
+        uint16_t ur = _player->getAirPlayUnderruns();
+        uint8_t stat[4] = {
+            _player->getAudioBufferPct(),
+            0,
+            (uint8_t)(ur & 0xFF),
+            (uint8_t)(ur >> 8)
+        };
+        sendAirPlayBridgeCmd(0x84, stat, sizeof(stat)); // AP_CMD_STAT
+    }
+
+    int fd = _apTcp.fd();
+    if (fd >= 0 && (!_player || _player->getAudioBufferPct() < 75)) {
+        for (int r = 0; r < 16 && _apTcp.connected(); ++r) {
+            int n = lwip_recv(fd, _sockBuf, 8192, MSG_DONTWAIT);
+            if (n > 0) {
+                _rxBytesAccum += (uint32_t)n;
+                _apLastRxMs = millis();
+                if (!feedAirPlayBytes(_sockBuf, (uint32_t)n)) {
+                    closeAirPlayBridge(true);
+                    return false;
+                }
+            } else if (n == 0) {
+                closeAirPlayBridge(true);
+                return false;
+            } else {
+                if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                    closeAirPlayBridge(true);
+                    return false;
+                }
+                break;
+            }
+        }
+    }
+    return true;
+}
+
 void WifiStreamClient::taskLoop() {
     uint8_t busyLoops = 0;
     while (true) {
         if (WiFi.status() != WL_CONNECTED) {
+            if (_apActive) closeAirPlayBridge(true);
             ensureWifi();
             continue;
         }
         _wifiFailCount = 0;
 
+        bool apBusy = serviceAirPlay();
+
         if (!_tcp.connected()) {
             _status = NetStatus::SERVER_DISCOVERING;
             resetTcpParser();
-            if (_player && _player->isPlaying()) {
+            if (_player && _player->isPlaying() && !_player->isAirPlay()) {
                 _player->endStream();
             }
             clearTxQueue();
+            if (apBusy) {
+                vTaskDelay(pdMS_TO_TICKS(1));
+                continue;
+            }
             bool onN16Ap = (WiFi.SSID() == "N16R8-Direct");
             if (onN16Ap) {
                 ensureCompanionIp();
@@ -749,7 +1110,7 @@ void WifiStreamClient::taskLoop() {
         // Completely non-blocking loop: drain TX queue, UDP video, and TCP stream
         flushTxQueue();
 
-        int udpDrained = drainUdpVideo();
+        int udpDrained = apBusy ? 0 : drainUdpVideo();
         int tcpDrained = 0;
         int fd = _tcp.fd();
         if (fd >= 0) {
@@ -796,10 +1157,12 @@ void WifiStreamClient::taskLoop() {
 void WifiStreamClient::handlePacket(const PacketHeader& hdr, const uint8_t* payload) {
     switch (hdr.type) {
         case PKT_VIDEO_FRAME:
+            if (_apActive) break;
             if (_player && payload) _player->pushVideoFrame(payload, hdr.length, hdr.pts_ms);
             break;
 
         case PKT_AUDIO_PCM:
+            if (_apActive) break;
             if (_player && payload) _player->pushAudioPCM(payload, hdr.length, hdr.pts_ms);
             break;
 
@@ -808,6 +1171,13 @@ void WifiStreamClient::handlePacket(const PacketHeader& hdr, const uint8_t* payl
             break;
 
         case PKT_STREAM_START: {
+            if (_apActive) {
+                if (_apTcp.connected()) {
+                    sendAirPlayBridgeCmd(0x81, nullptr, 0);
+                    _apTcp.flush();
+                }
+                closeAirPlayBridge(false);
+            }
             for (int s = 0; s < UDP_FRAME_SLOTS; ++s) {
                 _udpSlots[s].active = false;
             }
@@ -837,6 +1207,7 @@ void WifiStreamClient::handlePacket(const PacketHeader& hdr, const uint8_t* payl
         }
 
         case PKT_STREAM_END:
+            if (_apActive) break;
             if (_player) _player->endStream();
             pushEvent(hdr.type, payload, hdr.length);
             break;
@@ -846,6 +1217,7 @@ void WifiStreamClient::handlePacket(const PacketHeader& hdr, const uint8_t* payl
             break;
 
         case PKT_CONTROL:
+            if (_apActive) break;
             pushEvent(hdr.type, payload, hdr.length);
             break;
 
@@ -1107,6 +1479,7 @@ bool WifiStreamClient::sendSeek(uint32_t targetSec) {
 
 bool WifiStreamClient::sendTelemetry(const char* uiState) {
     if (_status != NetStatus::CONNECTED || !_player) return false;
+    if (_txQueue && uxQueueMessagesWaiting(_txQueue) >= 12) return false;
     JsonDocument doc;
     doc["fps"] = roundf(_player->getActualFps() * 10.0f) / 10.0f;
     doc["rx_kbps"] = roundf(_rxKbps * 10.0f) / 10.0f;

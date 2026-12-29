@@ -183,7 +183,7 @@ static bool fastButtonHandler(BtnEvent ev) {
     }
 
     if (ev == BtnEvent::LEFT || ev == BtnEvent::RIGHT) {
-        if (buttons.isLastRepeat()) return true;
+        if (buttons.isFastRepeat()) return true;
         if (!avPlayer.isPlaying() && avPlayer.getSeekTargetSec() < 0) return false;
 
         const StreamMeta& meta = avPlayer.getMeta();
@@ -218,6 +218,24 @@ static void rgbLedTaskEntry(void* /*arg*/) {
 
     while (true) {
         uint32_t now = millis();
+
+        if (avPlayer.isAlarmRinging()) {
+            // Crisp alternating gold/cyan 4 Hz beacon while Timer or Alarm is ringing
+            uint8_t phase = (uint8_t)((now / 250UL) & 1UL);
+            uint8_t r8 = phase ? 255 : 0;
+            uint8_t g8 = phase ? 185 : 220;
+            uint8_t b8 = phase ? 20  : 255;
+            uint8_t bright = 56;
+            uint8_t r = (uint8_t)(((uint16_t)r8 * bright) / 255);
+            uint8_t g = (uint8_t)(((uint16_t)g8 * bright) / 255);
+            uint8_t b = (uint8_t)(((uint16_t)b8 * bright) / 255);
+            if (r != prevR || g != prevG || b != prevB) {
+                neopixelWrite(RGB_LED_PIN, r, g, b);
+                prevR = r; prevG = g; prevB = b;
+            }
+            vTaskDelay(pdMS_TO_TICKS(30));
+            continue;
+        }
 
         if (!ui.isNightHourActive() && !ui.isPanelSleeping() && avPlayer.isAudioOutputActive() && avPlayer.getVolume() > 0) {
             float bass = avPlayer.getBassLevel();
@@ -302,12 +320,25 @@ static void processNetEvents() {
     while (netClient.popEvent(evt)) {
         switch (evt.type) {
             case PKT_STREAM_START:
-                if (ui.getCurrentScreen() != Screen::LILY_VIEW &&
-                    ui.getCurrentScreen() != Screen::LILY_SCAN) {
+                if (avPlayer.isAirPlay() ||
+                    (ui.getCurrentScreen() != Screen::LILY_VIEW &&
+                     ui.getCurrentScreen() != Screen::LILY_SCAN)) {
                     buttons.flushQueue();
                     ui.showPlayer();
                 }
                 break;
+
+            case PKT_AIRPLAY_META: {
+                JsonDocument doc;
+                if (!deserializeJson(doc, evt.json)) {
+                    if (doc["vol"].is<int>()) {
+                        uint8_t v = (uint8_t)constrain(doc["vol"].as<int>(), 0, 100);
+                        ui.notifyLocalVolumeChange(v);
+                    }
+                    ui.refreshMusicPlayerMeta();
+                }
+                break;
+            }
 
             case PKT_STREAM_END:
                 if (ui.getCurrentScreen() == Screen::PLAYER) {
@@ -554,6 +585,11 @@ void setup() {
     uint8_t savedVcom = prefs.getUChar("vcom_v2", LGFX_ST7789::DEFAULT_VCOM);
     if (savedVcom < 8 || savedVcom > 54) savedVcom = LGFX_ST7789::DEFAULT_VCOM;
     bool savedNight = prefs.isKey("night_mode") ? prefs.getBool("night_mode", true) : true;
+    bool savedAlmOn = prefs.isKey("alm_on") ? prefs.getBool("alm_on", false) : false;
+    uint8_t savedAlmH = prefs.getUChar("alm_h", 7);
+    uint8_t savedAlmM = prefs.getUChar("alm_m", 0);
+    String savedStaSsid = prefs.getString("sta_ssid", "");
+    String savedStaPass = prefs.getString("sta_pass", "");
     bool forcePortal = prefs.getBool("force_portal", false);
     String savedSrvIp = prefs.getString("srv_ip", SERVER_HOST);
     if (forcePortal) {
@@ -562,12 +598,14 @@ void setup() {
     prefs.end();
 
     tft.init();
+    tftSpiMutex();
     tft.setVcom(savedVcom);
     tft.setRotation(savedRot);
     tft.setBrightness(savedBr);
 
     ui.begin(&tft, &avPlayer, &netClient, &lilyClient);
     ui.initHardwareSettings(savedVol, savedBr, savedRot, savedVcom, savedTkRot, savedNight);
+    ui.initAlarmSettings(savedAlmOn, savedAlmH, savedAlmM);
     ui.setWifiPortalCallback(triggerWifiConfigPortal);
 
     // Terminal Hardware Check Boot Sequence
@@ -591,8 +629,22 @@ void setup() {
 
     ui.bootTermStatus("WiFi", "...");
 
-    // WiFiManager setup
+    // WiFiManager setup (preserve real router credentials before N16R8-Direct fallback)
     WiFi.mode(WIFI_STA);
+    String routerSsid = savedStaSsid;
+    String routerPass = savedStaPass;
+    {
+        wifi_config_t curCfg{};
+        if (esp_wifi_get_config(WIFI_IF_STA, &curCfg) == ESP_OK && curCfg.sta.ssid[0] != '\0') {
+            String curSsid = String(reinterpret_cast<const char*>(curCfg.sta.ssid));
+            String curPass = String(reinterpret_cast<const char*>(curCfg.sta.password));
+            if (curSsid.length() > 0 && curSsid != "N16R8-Direct") {
+                routerSsid = curSsid;
+                routerPass = curPass;
+            }
+        }
+    }
+
     WiFiManager wm;
     wm.setDebugOutput(false);
     wm.setConnectTimeout(12);
@@ -610,6 +662,9 @@ void setup() {
     } else {
         wm.setConfigPortalTimeout(10); // Don't hang offline if router absent; check N16R8-Direct SoftAP below
         wifiOk = wm.autoConnect("ESP32-YouTube-Setup");
+        if (!wifiOk && routerSsid.length() > 0) {
+            // Re-ensure NVS router wasn't clobbered before trying N16R8-Direct
+        }
         if (!wifiOk) {
             ui.bootTermStatus("WiFi", "N16R8-Direct...");
             WiFi.begin("N16R8-Direct", "12345678");
@@ -620,6 +675,24 @@ void setup() {
             wifiOk = (WiFi.status() == WL_CONNECTED);
         }
     }
+
+    if (wifiOk && WiFi.SSID().length() > 0 && WiFi.SSID() != "N16R8-Direct") {
+        wifi_config_t curCfg{};
+        if (esp_wifi_get_config(WIFI_IF_STA, &curCfg) == ESP_OK && curCfg.sta.ssid[0] != '\0') {
+            String curSsid = String(reinterpret_cast<const char*>(curCfg.sta.ssid));
+            String curPass = String(reinterpret_cast<const char*>(curCfg.sta.password));
+            if (curSsid.length() > 0 && (curSsid != savedStaSsid || curPass != savedStaPass)) {
+                routerSsid = curSsid;
+                routerPass = curPass;
+                Preferences wp;
+                wp.begin("ytplayer", false);
+                wp.putString("sta_ssid", routerSsid);
+                wp.putString("sta_pass", routerPass);
+                wp.end();
+            }
+        }
+    }
+    netClient.setRouterCredentials(routerSsid, routerPass);
 
     String newSrvIp = customSrvIp.getValue();
     newSrvIp.trim();
@@ -709,6 +782,9 @@ void loop() {
             vp.putUChar("vol", curVol);
             vp.end();
             lastSavedNvsVol = curVol;
+        }
+        if (netClient.isAirPlayActive()) {
+            netClient.sendAirPlayVolume(curVol);
         }
         if (netClient.isConnected()) {
             netClient.sendVolume(curVol);

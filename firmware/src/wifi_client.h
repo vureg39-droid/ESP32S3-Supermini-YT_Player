@@ -39,13 +39,17 @@ public:
 
     NetStatus getStatus() const { return _status; }
     bool isConnected() const { return _status == NetStatus::CONNECTED; }
+    bool isAirPlayActive() const { return _apActive; }
+    void disconnectAirPlay();
+    void sendAirPlayVolume(uint8_t vol);
     bool hasCompanion() const;
     String getCompanionIp() const;
     bool ensureCompanionIp();
     bool rediscoverCompanion();
     int8_t getRssi() const { return (WiFi.status() == WL_CONNECTED) ? (int8_t)WiFi.RSSI() : -100; }
     float getRxKbps() const { return _rxKbps; }
-    String getServerIp() const { return _serverIp; }
+    String getServerIp() const;
+    void setRouterCredentials(const String& ssid, const String& pass);
     void pokeServerDiscovery() { _lastServerDiscMs = 0; _serverDiscIntervalMs = 4000UL; }
 
     bool sendPacket(uint8_t type, const void* data, uint32_t len, uint32_t ptsMs = 0);
@@ -117,6 +121,9 @@ private:
 
     // Parallel N16R8 Companion Offline Fallback (only used when PC Server is offline)
     SemaphoreHandle_t _compMtx = nullptr;
+    SemaphoreHandle_t _discMtx = nullptr;
+    String        _routerSsid;
+    String        _routerPass;
     String        _companionIp;
     uint8_t       _compFailCount = 0;
     uint8_t       _wifiFailCount = 0;
@@ -133,6 +140,25 @@ private:
     String        _offlineAudioFile;
     String        _offlineAudioTitle;
 
+    // N16R8 AirPlay Bridge state (zero extra FreeRTOS tasks / zero extra PSRAM)
+    WiFiClient    _apTcp;
+    int           _apWakeFd = -1;
+    volatile bool _apActive = false;
+    volatile bool _apWantDisconnect = false;
+    volatile bool _apWantVolSend = false;
+    volatile uint8_t _apPendingVol = DEFAULT_VOLUME;
+    uint32_t      _apCooldownUntilMs = 0;
+    uint32_t      _apLastRxMs = 0;
+    uint32_t      _apLastStatMs = 0;
+    uint8_t       _apHdrBuf[6]{};
+    uint8_t       _apHdrPos = 0;
+    uint8_t       _apType = 0;
+    uint16_t      _apNeed = 0;
+    uint16_t      _apGot = 0;
+    uint8_t       _apPcmCarry = 0;
+    bool          _apHasCarry = false;
+    uint8_t       _apMetaBuf[512]{};
+
     UdpFrameSlot  _udpSlots[UDP_FRAME_SLOTS]{};
 
     static void taskEntry(void* arg);
@@ -142,6 +168,12 @@ private:
     bool discoverServer();
     bool discoverCompanion();
     void serviceOfflineCompanion();
+    bool initAirPlayWakeSocket();
+    bool serviceAirPlay();
+    void closeAirPlayBridge(bool pushEndEvent);
+    bool feedAirPlayBytes(const uint8_t* data, uint32_t len);
+    void handleAirPlayMetaJson(const uint8_t* payload, uint16_t len, bool isStart);
+    bool sendAirPlayBridgeCmd(uint8_t type, const void* data, uint16_t len);
     bool connectTcp();
     bool initUdpVideoSocket();
     void resetTcpParser();

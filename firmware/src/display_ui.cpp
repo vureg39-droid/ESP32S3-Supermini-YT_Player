@@ -412,12 +412,14 @@ void DisplayUI::begin(LGFX_ST7789* tft, AVPlayer* player, WifiStreamClient* net,
 
 bool DisplayUI::isHighRefreshActive() const {
     if (isAnimating()) return true;
+    if (_clockTools.activeAlert != AlertKind::NONE) return true;
+    if (_screen == Screen::CLOCK_WEATHER && _clockPage == 4 && _clockTools.swRunning) return true;
     if (_pcOkPending || _tkOkPending) return true;
     if (_lilyVolOsdActive && _screen == Screen::LILY_VIEW) return true;
     if (_screen == Screen::LOADING || (_screen == Screen::LILY_SCAN && _lily && _lily->isScanning())) return true;
     if (_screen == Screen::PLAYER && _player && _player->isAudioOnly()) {
         if (!_player->isPaused()) return true;
-        if (millis() < _musicVolActiveUntilMs) return true;
+        if (!timeReached32(millis(), _musicVolActiveUntilMs)) return true;
     }
     return (millis() - _lastActivityMs) < 1200UL;
 }
@@ -943,7 +945,7 @@ void DisplayUI::showWifiPortal(const char* apName, const char* apIp, bool restar
 // ============================================================================
 void DisplayUI::drawStatusIcons(int rightX, int y) {
     // Clear right status zone cleanly so partial refreshes never ghost
-    _g->fillRect(rightX - 102, 1, 104, 26, COL_BG);
+    _g->fillRect(rightX - 116, 1, 118, 26, COL_BG);
 
     // 3-bar Wi-Fi signal icon
     int rssi = _net ? _net->getRssi() : -100;
@@ -972,16 +974,38 @@ void DisplayUI::drawStatusIcons(int rightX, int y) {
         _lastHeaderMin = (uint32_t)(ti.tm_hour * 60 + ti.tm_min);
     }
 
-    // Background Music badge (♪) next to clock
+    // AirPlay, Background Music & Background Clock Tools badges next to clock
+    bool apLinked = (_net && _net->isAirPlayActive()) || (_player && _player->isAirPlay());
     bool bgMusic = (_player && _player->isPlaying() && _player->isAudioOnly() && _screen != Screen::PLAYER);
+    bool bgTimer = _clockTools.isAnyBackgroundActive();
+    _lastHeaderAirPlay = apLinked;
     _lastHeaderMusic = bgMusic;
+    _lastHeaderTimer = bgTimer;
     int leftCur = clockLeftX;
+    if (apLinked) {
+        int px = leftCur - 22;
+        _g->fillSmoothRoundRect(px, y - 2, 22, 14, 4, COL_WELL_ACC);
+        _g->drawRoundRect(px, y - 2, 22, 14, 4, COL_ACC);
+        _g->setFont(&fonts::Font0);
+        _g->setTextDatum(MC_DATUM);
+        _g->setTextColor(COL_WHITE, COL_WELL_ACC);
+        _g->drawString("AP", px + 11, y + 5);
+        leftCur -= 25;
+    }
     if (bgMusic) {
         int nx = leftCur - 6;
         uint16_t mc = _player->isPaused() ? COL_GOLD : COL_GREEN;
         _g->fillCircle(nx - 2, y + 8, 2, mc);
         _g->drawFastVLine(nx, y + 1, 7, mc);
         _g->drawLine(nx, y + 1, nx + 3, y + 3, mc);
+        leftCur -= 12;
+    }
+    if (bgTimer) {
+        int tx = leftCur - 7;
+        uint16_t tc = (_clockTools.tmRunning || _clockTools.almEnabled) ? COL_GOLD : COL_GREEN;
+        _g->drawCircle(tx, y + 5, 5, tc);
+        _g->drawFastVLine(tx, y + 2, 4, tc);
+        _g->drawFastHLine(tx, y + 5, 3, tc);
     }
 }
 
@@ -1012,7 +1036,9 @@ void DisplayUI::refreshHeaderStatusIfNeeded(uint32_t nowMs) {
 
     int rssi = _net ? _net->getRssi() : -100;
     int8_t bars = (int8_t)((rssi > -60) ? 3 : (rssi > -72) ? 2 : (rssi > -85) ? 1 : 0);
+    bool apLinked = (_net && _net->isAirPlayActive()) || (_player && _player->isAirPlay());
     bool bgMusic = (_player && _player->isPlaying() && _player->isAudioOnly() && _screen != Screen::PLAYER);
+    bool bgTimer = _clockTools.isAnyBackgroundActive();
 
     uint32_t curMin = _lastHeaderMin;
     time_t t = time(nullptr);
@@ -1022,9 +1048,11 @@ void DisplayUI::refreshHeaderStatusIfNeeded(uint32_t nowMs) {
         curMin = (uint32_t)(ti.tm_hour * 60 + ti.tm_min);
     }
 
-    if (curMin != _lastHeaderMin || bars != _lastHeaderBars || bgMusic != _lastHeaderMusic) {
+    if (curMin != _lastHeaderMin || bars != _lastHeaderBars ||
+        bgMusic != _lastHeaderMusic || apLinked != _lastHeaderAirPlay ||
+        bgTimer != _lastHeaderTimer) {
         drawStatusIcons(TFT_WIDTH - 8, 9);
-        presentRect(TFT_WIDTH - 112, 0, 112, 28);
+        presentRect(TFT_WIDTH - 144, 0, 144, 28);
     }
 }
 
@@ -1047,7 +1075,8 @@ void DisplayUI::drawHeader(const char* title, const char* rightHint, bool logo, 
 
     drawStatusIcons(TFT_WIDTH - 8, 9);
 
-    int statusLeft = TFT_WIDTH - 88;
+    bool apLinked = (_net && _net->isAirPlayActive()) || (_player && _player->isAirPlay());
+    int statusLeft = apLinked ? (TFT_WIDTH - 114) : (TFT_WIDTH - 88);
     if (rightHint && rightHint[0]) {
         _g->setFont(fontSmall());
         String rh = fitWidth(_g, String(rightHint), 92);
@@ -1089,7 +1118,7 @@ void DisplayUI::showToast(const String& msg, uint32_t durationMs) {
 }
 
 void DisplayUI::drawToastOverlay() {
-    if (_toastText.length() == 0 || millis() >= _toastExpireMs) return;
+    if (_toastText.length() == 0 || timeReached32(millis(), _toastExpireMs)) return;
     _g->setFont(fontSmall());
     String s = fitWidth(_g, _toastText, TFT_WIDTH - 48);
     int w = _g->textWidth(s) + 24;
@@ -1594,19 +1623,48 @@ void DisplayUI::updateSettings(const AppSettings& cfg) {
 }
 
 // ============================================================================
-// 4-PAGE CLOCK, LUNAR, 5-DAY FORECAST, CALENDAR & PC MONITOR
+// 7-PAGE CLOCK, LUNAR, FORECAST, CALENDAR, PC MONITOR, STOPWATCH, TIMER, ALARM
 // ============================================================================
+void DisplayUI::initAlarmSettings(bool on, uint8_t h, uint8_t m) {
+    _clockTools.almInit(on, h, m);
+}
+
+void DisplayUI::saveAlarmNvs() {
+    Preferences ap;
+    ap.begin("ytplayer", false);
+    ap.putBool("alm_on", _clockTools.almEnabled);
+    ap.putUChar("alm_h", _clockTools.almHour);
+    ap.putUChar("alm_m", _clockTools.almMin);
+    ap.end();
+}
+
+void DisplayUI::wakePanelIfSleeping() {
+    if (!_panelSleeping) return;
+    _panelSleeping = false;
+    if (_tft) {
+        TftLockGuard lock;
+        _tft->writecommand(0x29); // DISPON
+    }
+}
+
 void DisplayUI::showClockWeather(uint8_t page) {
     bool needScrub = (_screen == Screen::HOME && (millis() - _screenEnterMs > 8000UL)) ||
                      (_screen == Screen::PLAYER || _screen == Screen::GAME_PLAY);
     _screen = Screen::CLOCK_WEATHER;
     _screenEnterMs = millis();
     cancelAllAnims();
+    _clockTools.tmAdjusting = false;
+    _clockTools.almAdjusting = false;
+    _clockTools.tmFocus = 1;
+    _clockTools.almFocus = 0;
     _clockPage = page % CLOCK_PAGES;
     _calMonthOffset = 0;
     _lastClockMin = -1;
     _lastClockDay = -1;
     _lastClockTickMs = millis();
+    _lastSwDrawMs = 0;
+    _lastTmDispSec = 0xFFFFFFFFFFFFFFFFULL;
+    _lastAlarmWallMin = -1;
 
     if (needScrub) {
         scrubLcdRetention();
@@ -1730,10 +1788,19 @@ void DisplayUI::drawClockPage() {
         drawForecastPage();
     } else if (_clockPage == 2) {
         drawCalendarPage();
-    } else {
+    } else if (_clockPage == 3) {
         drawPcMonitorPage(true);
+    } else if (_clockPage == 4) {
+        drawStopwatchPage();
+    } else if (_clockPage == 5) {
+        drawTimerPage();
+    } else {
+        drawAlarmPage();
     }
     drawPageDots(_clockPage);
+    if (_clockTools.activeAlert != AlertKind::NONE) {
+        drawAlarmOverlay();
+    }
     present();
 }
 
@@ -2136,6 +2203,414 @@ void DisplayUI::drawPcMonitorPage(bool fullClear) {
 }
 
 // ============================================================================
+// STOPWATCH (999h), COUNTDOWN TIMER (999h) & DAILY ALARM PAGES
+// ============================================================================
+void DisplayUI::drawStopwatchDigitsOnly() {
+    uint64_t elMs = _clockTools.swElapsedMs(monotonicMs64());
+    char hms[16], tenth[8];
+    ClockTools::formatHms(elMs, hms, sizeof(hms), tenth, sizeof(tenth));
+
+    _g->fillRect(14, 58, 292, 60, COL_PANEL);
+    _g->setFont(fontClock());
+    int wH = _g->textWidth(hms);
+    _g->setFont(fontLarge());
+    int wT = _g->textWidth(tenth);
+    int totalW = wH + 2 + wT;
+    int sx = (TFT_WIDTH - totalW) / 2;
+
+    uint16_t dCol = _clockTools.swCapped ? COL_GOLD : (_clockTools.swRunning ? COL_WHITE : (elMs > 0 ? COL_SUB : COL_WHITE));
+    _g->setFont(fontClock());
+    _g->setTextDatum(ML_DATUM);
+    _g->setTextColor(dCol, COL_PANEL);
+    _g->drawString(hms, sx, 90);
+
+    _g->setFont(fontLarge());
+    _g->setTextColor(_clockTools.swRunning ? COL_GREEN : COL_ACC, COL_PANEL);
+    _g->drawString(tenth, sx + wH + 2, 98);
+}
+
+void DisplayUI::drawStopwatchPage() {
+    uint64_t elMs = _clockTools.swElapsedMs(monotonicMs64());
+    const char* hdrState = _clockTools.swRunning ? "Đang chạy"
+                         : (_clockTools.swCapped ? "Đạt 999h"
+                         : (elMs > 0 ? "Tạm dừng" : "999h"));
+    drawHeader("Bấm giờ", hdrState, false, false);
+
+    uint16_t bd = _clockTools.swRunning ? COL_GREEN : (elMs > 0 ? COL_GOLD : COL_LINE);
+    _g->fillSmoothRoundRect(10, 34, 300, 94, 12, COL_PANEL);
+    _g->drawRoundRect(10, 34, 300, 94, 12, bd);
+
+    const char* subTxt = _clockTools.swRunning ? "ĐANG ĐẾM · TỐI ĐA 999H"
+                       : (_clockTools.swCapped ? "ĐÃ ĐẠT TỐI ĐA 999 GIỜ"
+                       : (elMs > 0 ? "TẠM DỪNG" : "SẴN SÀNG · TỐI ĐA 999 GIỜ"));
+    uint16_t subCol = _clockTools.swRunning ? COL_GREEN : (elMs > 0 ? COL_GOLD : COL_DIM);
+    _g->setFont(fontSmall());
+    _g->setTextDatum(MC_DATUM);
+    _g->setTextColor(subCol, COL_PANEL);
+    _g->drawString(subTxt, 160, 46);
+
+    drawStopwatchDigitsOnly();
+
+    // Laps box (y=134..200)
+    _g->fillSmoothRoundRect(10, 134, 300, 66, 10, COL_PANEL);
+    _g->drawRoundRect(10, 134, 300, 66, 10, COL_LINE);
+    if (_clockTools.swLapCount > 0) {
+        int show = min<int>(3, (int)_clockTools.swLapCount);
+        for (int i = 0; i < show; ++i) {
+            const auto& lap = _clockTools.swLaps[i];
+            int y = 146 + i * 20;
+            char nbuf[12], totH[16], totT[8], spH[16], spT[8];
+            snprintf(nbuf, sizeof(nbuf), "#%u", (unsigned)lap.num);
+            ClockTools::formatHms(lap.totalMs, totH, sizeof(totH), totT, sizeof(totT));
+            ClockTools::formatHms(lap.splitMs, spH, sizeof(spH), spT, sizeof(spT));
+
+            _g->setFont(fontSmall());
+            _g->setTextDatum(ML_DATUM);
+            _g->setTextColor((i == 0) ? COL_ACC : COL_SUB, COL_PANEL);
+            _g->drawString(nbuf, 20, y);
+
+            String totStr = String(totH) + String(totT);
+            _g->setTextColor((i == 0) ? COL_WHITE : COL_SUB, COL_PANEL);
+            _g->drawString(totStr, 62, y);
+
+            String spStr = "+" + String(spH) + String(spT);
+            _g->setTextDatum(MR_DATUM);
+            _g->setTextColor((i == 0) ? COL_GREEN : COL_DIM, COL_PANEL);
+            _g->drawString(spStr, 298, y);
+        }
+    } else {
+        _g->setFont(fontSmall());
+        _g->setTextDatum(MC_DATUM);
+        _g->setTextColor(COL_DIM, COL_PANEL);
+        _g->drawString("Chưa có mốc vòng", 160, 156);
+        _g->setTextColor(COL_SUB, COL_PANEL);
+        _g->drawString("Bấm Lên khi đang chạy để ghi vòng", 160, 178);
+    }
+
+    _g->setFont(fontSmall());
+    _g->setTextDatum(MC_DATUM);
+    _g->setTextColor(COL_DIM, COL_BG);
+    _g->drawString("OK: Chạy/Dừng · Lên: Vòng · Xuống: Đặt lại", 160, 211);
+}
+
+void DisplayUI::drawTimerDigitsOnly() {
+    if (!_clockTools.tmRunning && !_clockTools.tmPaused) return;
+    uint64_t remMs = _clockTools.tmCurrentRemainMs(monotonicMs64());
+    uint64_t dispMs = (_clockTools.tmRunning && remMs > 0ULL) ? (remMs + 999ULL) : remMs;
+    char hms[16];
+    ClockTools::formatHms(dispMs, hms, sizeof(hms));
+
+    _g->fillRect(16, 58, 288, 78, COL_PANEL);
+    bool urgent = _clockTools.tmRunning && remMs <= 10000ULL;
+    uint16_t fg = urgent ? COL_RED : (_clockTools.tmPaused ? COL_GOLD : COL_WHITE);
+    _g->setFont(fontClock());
+    _g->setTextDatum(MC_DATUM);
+    _g->setTextColor(fg, COL_PANEL);
+    _g->drawString(hms, 160, 88);
+
+    // Slim countdown progress bar
+    float frac = 1.0f;
+    if (_clockTools.tmTotalMs > 0ULL && (_clockTools.tmRunning || _clockTools.tmPaused)) {
+        frac = (float)remMs / (float)_clockTools.tmTotalMs;
+        if (frac < 0.0f) frac = 0.0f;
+        if (frac > 1.0f) frac = 1.0f;
+    }
+    const int bx = 24, by = 124, bw = 272, bh = 7;
+    _g->fillSmoothRoundRect(bx, by, bw, bh, 3, COL_WELL);
+    int fw = (int)roundf((float)bw * frac);
+    if (fw >= 6) {
+        uint16_t barCol = urgent ? COL_RED : (_clockTools.tmPaused ? COL_GOLD : COL_ACC);
+        _g->fillSmoothRoundRect(bx, by, fw, bh, 3, barCol);
+    }
+}
+
+void DisplayUI::drawTimerPage() {
+    const char* hdrState = _clockTools.tmAdjusting ? "Đang chỉnh"
+                         : (_clockTools.tmRunning ? "Đếm ngược"
+                         : (_clockTools.tmPaused ? "Tạm dừng" : "Sẵn sàng"));
+    drawHeader("Hẹn giờ", hdrState, false, false);
+
+    const bool isActive = _clockTools.tmRunning || _clockTools.tmPaused;
+    uint16_t bd = _clockTools.tmAdjusting ? COL_GOLD
+                : (_clockTools.tmRunning ? COL_ACC : (_clockTools.tmPaused ? COL_GOLD : COL_LINE));
+    _g->fillSmoothRoundRect(10, 34, 300, 110, 12, COL_PANEL);
+    _g->drawRoundRect(10, 34, 300, 110, 12, bd);
+
+    if (!isActive) {
+        static const int COL_X[3] = {20, 136, 224};
+        static const int COL_W[3] = {102, 74, 74};
+        static const char* COL_LBL[3] = {"Giờ", "Phút", "Giây"};
+        char buf[3][8];
+        snprintf(buf[0], sizeof(buf[0]), "%03u", (unsigned)_clockTools.tmSetH);
+        snprintf(buf[1], sizeof(buf[1]), "%02u", (unsigned)_clockTools.tmSetM);
+        snprintf(buf[2], sizeof(buf[2]), "%02u", (unsigned)_clockTools.tmSetS);
+
+        for (int f = 0; f < 3; ++f) {
+            bool focused = (_clockTools.tmFocus == (uint8_t)f);
+            bool editing = focused && _clockTools.tmAdjusting;
+            int bx = COL_X[f], bw = COL_W[f], by = 48, bh = 60;
+            uint16_t boxBg = editing ? blend565(COL_SEL, COL_GOLD, 38)
+                           : (focused ? COL_SEL : COL_WELL);
+            _g->fillSmoothRoundRect(bx, by, bw, bh, 8, boxBg);
+            if (editing) {
+                _g->drawRoundRect(bx, by, bw, bh, 8, COL_GOLD);
+                _g->drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 7, COL_GOLD);
+                int cx = bx + bw / 2;
+                _g->fillTriangle(cx, by - 9, cx - 5, by - 3, cx + 5, by - 3, COL_GOLD);
+                _g->fillTriangle(cx, by + bh + 9, cx - 5, by + bh + 3, cx + 5, by + bh + 3, COL_GOLD);
+            } else if (focused) {
+                _g->drawRoundRect(bx, by, bw, bh, 8, COL_ACC);
+                _g->drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 7, COL_ACC);
+            } else {
+                _g->drawRoundRect(bx, by, bw, bh, 8, COL_LINE);
+            }
+            _g->setFont(fontClock());
+            _g->setTextDatum(MC_DATUM);
+            _g->setTextColor(editing ? COL_GOLD : (focused ? COL_WHITE : COL_SUB), boxBg);
+            _g->drawString(buf[f], bx + bw / 2, by + bh / 2);
+
+            _g->setFont(fontSmall());
+            _g->setTextColor(editing ? COL_GOLD : (focused ? COL_ACC : COL_DIM), COL_PANEL);
+            _g->drawString(COL_LBL[f], bx + bw / 2, 128);
+        }
+        _g->setFont(fontLarge());
+        _g->setTextDatum(MC_DATUM);
+        _g->setTextColor(COL_SUB, COL_PANEL);
+        _g->drawString(":", 129, 78);
+        _g->drawString(":", 217, 78);
+    } else {
+        String statusStr;
+        uint16_t sCol = COL_DIM;
+        if (_clockTools.tmRunning) {
+            statusStr = "ĐANG ĐẾM NGƯỢC · TỐI ĐA 999H";
+            sCol = COL_ACC;
+        } else {
+            statusStr = "TẠM DỪNG";
+            sCol = COL_GOLD;
+        }
+        _g->setFont(fontSmall());
+        _g->setTextDatum(MC_DATUM);
+        _g->setTextColor(sCol, COL_PANEL);
+        _g->drawString(statusStr, 160, 47);
+
+        drawTimerDigitsOnly();
+    }
+
+    // Bottom Action / Status card (y=150..198)
+    _g->fillSmoothRoundRect(10, 150, 300, 48, 10, COL_PANEL);
+    _g->drawRoundRect(10, 150, 300, 48, 10, COL_LINE);
+    if (isActive) {
+        char totBuf[16];
+        ClockTools::formatHms(_clockTools.tmTotalMs, totBuf, sizeof(totBuf));
+        _g->setFont(fontSmall());
+        _g->setTextDatum(MC_DATUM);
+        _g->setTextColor(COL_SUB, COL_PANEL);
+        String msg = String("Tổng đặt: ") + String(totBuf) + (_clockTools.tmPaused ? " · Tạm dừng" : " · Đang chạy");
+        _g->drawString(msg, 160, 174);
+    } else {
+        bool startSel = (!_clockTools.tmAdjusting && _clockTools.tmFocus == 3);
+        uint16_t startBg = startSel ? COL_GREEN : blend565(COL_PANEL, COL_GREEN, 42);
+        uint16_t startFg = startSel ? COL_BG : COL_GREEN;
+        _g->fillSmoothRoundRect(20, 159, 156, 30, 8, startBg);
+        if (startSel) {
+            _g->drawRoundRect(20, 159, 156, 30, 8, COL_WHITE);
+            _g->drawRoundRect(21, 160, 154, 28, 7, COL_WHITE);
+        } else {
+            _g->drawRoundRect(20, 159, 156, 30, 8, COL_LINE);
+        }
+        _g->fillTriangle(62, 169, 62, 179, 71, 174, startFg);
+        _g->setFont(fontSmall());
+        _g->setTextDatum(MC_DATUM);
+        _g->setTextColor(startFg, startBg);
+        _g->drawString("Bắt đầu", 104, 174);
+
+        bool preSel = (!_clockTools.tmAdjusting && _clockTools.tmFocus == 4);
+        uint16_t preBg = preSel ? COL_SEL : COL_WELL;
+        _g->fillSmoothRoundRect(184, 159, 116, 30, 8, preBg);
+        if (preSel) {
+            _g->drawRoundRect(184, 159, 116, 30, 8, COL_ACC);
+            _g->drawRoundRect(185, 160, 114, 28, 7, COL_ACC);
+        } else {
+            _g->drawRoundRect(184, 159, 116, 30, 8, COL_LINE);
+        }
+        String preLbl = (_clockTools.tmPresetIdx >= 0)
+            ? (String("Mốc: ") + ClockTools::presetLabelAt(_clockTools.tmPresetIdx))
+            : String("Mốc nhanh");
+        _g->setFont(fontSmall());
+        _g->setTextDatum(MC_DATUM);
+        _g->setTextColor(preSel ? COL_WHITE : COL_SUB, preBg);
+        _g->drawString(preLbl, 242, 174);
+    }
+
+    _g->setFont(fontSmall());
+    _g->setTextDatum(MC_DATUM);
+    _g->setTextColor(COL_DIM, COL_BG);
+    const char* hint;
+    if (_clockTools.tmAdjusting) {
+        hint = "Lên/Xuống: Đổi giá trị · OK: Xác nhận";
+    } else if (isActive) {
+        hint = "OK: Tạm dừng/Tiếp · Xuống: Đặt lại";
+    } else if (_clockTools.tmFocus <= 2) {
+        hint = "Trái/Phải: Chọn · OK: Chỉnh · Xuống: Chạy";
+    } else if (_clockTools.tmFocus == 3) {
+        hint = "OK: Bắt đầu · Lên: Chọn giờ";
+    } else {
+        hint = "OK: Đổi mốc nhanh · Lên: Chọn giờ";
+    }
+    _g->drawString(hint, 160, 211);
+}
+
+void DisplayUI::drawAlarmPage() {
+    const char* hdrState = _clockTools.almAdjusting ? "Đang chỉnh"
+                         : (_clockTools.almEnabled ? "Đang bật" : "Đang tắt");
+    drawHeader("Báo thức", hdrState, false, false);
+
+    uint16_t bd = _clockTools.almAdjusting ? COL_GOLD
+                : (_clockTools.almEnabled ? COL_GREEN : COL_LINE);
+    _g->fillSmoothRoundRect(10, 34, 300, 110, 12, COL_PANEL);
+    _g->drawRoundRect(10, 34, 300, 110, 12, bd);
+
+    char hb[8], mb[8];
+    snprintf(hb, sizeof(hb), "%02u", (unsigned)_clockTools.almHour);
+    snprintf(mb, sizeof(mb), "%02u", (unsigned)_clockTools.almMin);
+    static const char* ALM_LBL[2] = {"Giờ", "Phút"};
+
+    for (int f = 0; f < 2; ++f) {
+        bool focused = (_clockTools.almFocus == (uint8_t)f);
+        bool editing = focused && _clockTools.almAdjusting;
+        int bx = (f == 0) ? 66 : 176;
+        int by = 48, boxW = 78, boxH = 60;
+        uint16_t boxBg = editing ? blend565(COL_SEL, COL_GOLD, 38)
+                       : (focused ? COL_SEL : COL_WELL);
+        _g->fillSmoothRoundRect(bx, by, boxW, boxH, 8, boxBg);
+        if (editing) {
+            _g->drawRoundRect(bx, by, boxW, boxH, 8, COL_GOLD);
+            _g->drawRoundRect(bx + 1, by + 1, boxW - 2, boxH - 2, 7, COL_GOLD);
+            int cx = bx + boxW / 2;
+            _g->fillTriangle(cx, by - 9, cx - 5, by - 3, cx + 5, by - 3, COL_GOLD);
+            _g->fillTriangle(cx, by + boxH + 9, cx - 5, by + boxH + 3, cx + 5, by + boxH + 3, COL_GOLD);
+        } else if (focused) {
+            _g->drawRoundRect(bx, by, boxW, boxH, 8, COL_ACC);
+            _g->drawRoundRect(bx + 1, by + 1, boxW - 2, boxH - 2, 7, COL_ACC);
+        } else {
+            _g->drawRoundRect(bx, by, boxW, boxH, 8, COL_LINE);
+        }
+        uint16_t fg = editing ? COL_GOLD
+                    : (focused ? COL_WHITE : (_clockTools.almEnabled ? COL_WHITE : COL_SUB));
+        _g->setFont(fontClock());
+        _g->setTextDatum(MC_DATUM);
+        _g->setTextColor(fg, boxBg);
+        _g->drawString((f == 0) ? hb : mb, bx + boxW / 2, by + boxH / 2);
+
+        _g->setFont(fontSmall());
+        _g->setTextColor(editing ? COL_GOLD : (focused ? COL_ACC : COL_DIM), COL_PANEL);
+        _g->drawString(ALM_LBL[f], bx + boxW / 2, 128);
+    }
+    _g->setFont(fontLarge());
+    _g->setTextDatum(MC_DATUM);
+    _g->setTextColor(COL_SUB, COL_PANEL);
+    _g->drawString(":", 160, 78);
+
+    // Bottom Toggle & Status card (y=150..198)
+    _g->fillSmoothRoundRect(10, 150, 300, 48, 10, COL_PANEL);
+    _g->drawRoundRect(10, 150, 300, 48, 10, COL_LINE);
+
+    bool togSel = (!_clockTools.almAdjusting && _clockTools.almFocus == 2);
+    uint16_t togBg = _clockTools.almEnabled
+        ? (togSel ? COL_GREEN : blend565(COL_PANEL, COL_GREEN, 50))
+        : (togSel ? COL_SEL : COL_WELL);
+    _g->fillSmoothRoundRect(20, 159, 116, 30, 8, togBg);
+    if (togSel) {
+        uint16_t togBd = _clockTools.almEnabled ? COL_WHITE : COL_ACC;
+        _g->drawRoundRect(20, 159, 116, 30, 8, togBd);
+        _g->drawRoundRect(21, 160, 114, 28, 7, togBd);
+    } else {
+        _g->drawRoundRect(20, 159, 116, 30, 8, COL_LINE);
+    }
+    uint16_t togFg = (_clockTools.almEnabled && togSel) ? COL_BG
+                   : (_clockTools.almEnabled ? COL_GREEN : (togSel ? COL_WHITE : COL_SUB));
+    _g->setFont(fontSmall());
+    _g->setTextDatum(MC_DATUM);
+    _g->setTextColor(togFg, togBg);
+    _g->drawString(_clockTools.almEnabled ? "Đang bật" : "Đang tắt", 78, 174);
+
+    time_t nowSec = time(nullptr);
+    _g->setFont(fontSmall());
+    _g->setTextDatum(MC_DATUM);
+    if (nowSec > 1700000000L) {
+        struct tm ti;
+        localtime_r(&nowSec, &ti);
+        _lastAlarmWallMin = ti.tm_hour * 60 + ti.tm_min;
+        if (_clockTools.almEnabled) {
+            int curHm = ti.tm_hour * 60 + ti.tm_min;
+            int tgtHm = (int)_clockTools.almHour * 60 + (int)_clockTools.almMin;
+            int diffM = tgtHm - curHm;
+            if (diffM <= 0) diffM += 24 * 60;
+            char rem[32];
+            snprintf(rem, sizeof(rem), "Còn %d giờ %d phút", diffM / 60, diffM % 60);
+            _g->setTextColor(COL_GREEN, COL_PANEL);
+            _g->drawString(rem, 222, 174);
+        } else {
+            char cur[28];
+            snprintf(cur, sizeof(cur), "Hiện tại: %02d:%02d", ti.tm_hour, ti.tm_min);
+            _g->setTextColor(COL_SUB, COL_PANEL);
+            _g->drawString(cur, 222, 174);
+        }
+    } else {
+        _lastAlarmWallMin = -1;
+        _g->setTextColor(COL_GOLD, COL_PANEL);
+        _g->drawString("Chờ đồng bộ NTP", 222, 174);
+    }
+
+    _g->setFont(fontSmall());
+    _g->setTextDatum(MC_DATUM);
+    _g->setTextColor(COL_DIM, COL_BG);
+    const char* hint;
+    if (_clockTools.almAdjusting) {
+        hint = "Lên/Xuống: Đổi giá trị · OK: Xác nhận";
+    } else if (_clockTools.almFocus <= 1) {
+        hint = "Trái/Phải: Chọn · OK: Chỉnh · Xuống: Bật/Tắt";
+    } else {
+        hint = "OK: Bật/Tắt báo thức · Lên: Chọn giờ";
+    }
+    _g->drawString(hint, 160, 211);
+}
+
+void DisplayUI::drawAlarmOverlay() {
+    if (_clockTools.activeAlert == AlertKind::NONE) return;
+    int mw = 252, mh = 132;
+    int mx = (TFT_WIDTH - mw) / 2;
+    int my = (TFT_HEIGHT - mh) / 2;
+    uint16_t bd = _alarmBlinkOn ? COL_GOLD : COL_ACC;
+
+    _g->fillSmoothRoundRect(mx, my, mw, mh, 14, COL_PANEL);
+    _g->drawRoundRect(mx, my, mw, mh, 14, bd);
+    _g->drawRoundRect(mx + 1, my + 1, mw - 2, mh - 2, 13, bd);
+
+    // Vector Bell icon
+    int cx = TFT_WIDTH / 2, cy = my + 24;
+    _g->fillCircle(cx, cy - 10, 2, bd);
+    _g->fillCircle(cx, cy, 8, bd);
+    _g->fillRect(cx - 8, cy, 17, 7, bd);
+    _g->fillRoundRect(cx - 11, cy + 5, 23, 4, 2, bd);
+    _g->fillCircle(cx, cy + 11, 3, COL_WHITE);
+
+    const char* heading = (_clockTools.activeAlert == AlertKind::TIMER_DONE)
+                        ? "HẾT GIỜ HẸN!" : "BÁO THỨC!";
+    _g->setFont(fontLarge());
+    _g->setTextDatum(MC_DATUM);
+    _g->setTextColor(COL_WHITE, COL_PANEL);
+    _g->drawString(heading, cx, my + 56);
+
+    _g->setTextColor(COL_GOLD, COL_PANEL);
+    _g->drawString(_clockTools.alertDetail, cx, my + 82);
+
+    _g->setFont(fontSmall());
+    _g->setTextColor(COL_SUB, COL_PANEL);
+    _g->drawString("Bấm bất kỳ nút nào để tắt", cx, my + 110);
+}
+
+// ============================================================================
 // PSRAM THUMBNAIL & MUSIC ALBUM ART DECODER
 // ============================================================================
 static uint16_t* s_thumbDecodeDst = nullptr;
@@ -2231,7 +2706,7 @@ void DisplayUI::onThumbReceived(uint8_t kind, const char* id, const uint8_t* jpe
         for (int i = _listScroll; i < _listScroll + 5 && i < (int)_listItems.size(); ++i) {
             if (_listItems[i].id.equals(id)) {
                 drawListRow(i, i == _listSel);
-                if (_toastText.length() > 0 && millis() < _toastExpireMs) {
+                if (_toastText.length() > 0 && !timeReached32(millis(), _toastExpireMs)) {
                     drawToastOverlay();
                 }
                 int slot = i - _listScroll;
@@ -2246,26 +2721,35 @@ void DisplayUI::onThumbReceived(uint8_t kind, const char* id, const uint8_t* jpe
 // MUSIC MODE + 32-BAR REAL-TIME FFT VISUALIZER
 // ============================================================================
 void DisplayUI::drawMusicArtBox() {
-    const StreamMeta& meta = _player->getMeta();
+    const StreamMeta meta = _player->getMetaCopy();
     if (!meta.isLive && _artValid && _artPx && meta.id[0] != '\0' && strcmp(meta.id, _artId) == 0) {
         _g->pushImage(12, 38, ART_W, ART_H, (const lgfx::swap565_t*)_artPx);
         _g->drawRoundRect(11, 37, ART_W + 2, ART_H + 2, 4, COL_LINE);
     } else {
         _g->fillSmoothRoundRect(12, 38, ART_W, ART_H, 12, COL_PANEL);
-        _g->drawRoundRect(12, 38, ART_W, ART_H, 12, COL_LINE);
+        _g->drawRoundRect(12, 38, ART_W, ART_H, 12, meta.isAirPlay ? COL_ACC : COL_LINE);
         _g->fillCircle(45, 71, 22, COL_WELL_ACC);
-        drawGridIcon(meta.isLive ? "radio" : "note", 45, 71, COL_ACC);
+        if (meta.isAirPlay) {
+            // Crisp AirPlay wireless glyph (arcs + pointer triangle)
+            _g->drawCircle(45, 65, 13, COL_ACC);
+            _g->drawCircle(45, 65, 8, COL_ACC);
+            _g->fillRect(31, 70, 29, 14, COL_WELL_ACC);
+            _g->fillTriangle(45, 64, 37, 79, 53, 79, COL_WHITE);
+        } else {
+            drawGridIcon(meta.isLive ? "radio" : "note", 45, 71, COL_ACC);
+        }
     }
 }
 
 void DisplayUI::drawMusicPlayerStatic() {
-    const StreamMeta& meta = _player->getMeta();
+    const StreamMeta meta = _player->getMetaCopy();
     _g->fillScreen(COL_BG);
 
-    const char* hdrTitle = meta.isLive ? "Radio Trực Tiếp" : "Chế Độ Nghe Nhạc";
+    const char* hdrTitle = meta.isAirPlay ? "AirPlay · Airplay-S3"
+                                          : (meta.isLive ? "Radio Trực Tiếp" : "Chế Độ Nghe Nhạc");
     drawHeader(hdrTitle, nullptr, false, true);
 
-    // Album cover art (or Radio/Note badge until art arrives)
+    // Album cover art (or Radio/Note/AirPlay badge until art arrives)
     drawMusicArtBox();
 
     // Track title & channel (supports Vietnamese + Chinese)
@@ -2273,8 +2757,10 @@ void DisplayUI::drawMusicPlayerStatic() {
     int maxW = TFT_WIDTH - tx - 12;
     drawMixedText(_g, String(meta.title), tx, 50, COL_WHITE, COL_BG, maxW, true);
 
-    String ch = (meta.channel[0] != '\0') ? String(meta.channel) : (meta.isLive ? "VOV Live" : "YouTube Music");
-    drawMixedText(_g, ch, tx, 72, COL_DIM, COL_BG, maxW, false);
+    String ch = (meta.channel[0] != '\0') ? String(meta.channel)
+                                          : (meta.isAirPlay ? "iPhone · Airplay-S3"
+                                                            : (meta.isLive ? "VOV Live" : "YouTube Music"));
+    drawMixedText(_g, ch, tx, 72, meta.isAirPlay ? COL_ACC : COL_DIM, COL_BG, maxW, false);
 
     // Spectrum container frame
     _g->fillSmoothRoundRect(8, 112, 304, 66, 10, COL_PANEL);
@@ -2288,6 +2774,23 @@ void DisplayUI::drawMusicPlayerStatic() {
     _lastMusicPaused = !_player->isPaused();
     drawMusicProgressAndVol(true, false);
     present();
+}
+
+void DisplayUI::refreshMusicPlayerMeta() {
+    if (_screen != Screen::PLAYER || !_player || !_player->isPlaying() || !_player->isAudioOnly()) return;
+    if (!_musicStaticDrawn) {
+        drawMusicPlayerStatic();
+        return;
+    }
+    const StreamMeta meta = _player->getMetaCopy();
+    int tx = 88;
+    int maxW = TFT_WIDTH - tx - 12;
+    _g->fillRect(tx, 42, TFT_WIDTH - tx, 42, COL_BG);
+    drawMixedText(_g, String(meta.title), tx, 50, COL_WHITE, COL_BG, maxW, true);
+    String ch = (meta.channel[0] != '\0') ? String(meta.channel) : "iPhone · Airplay-S3";
+    drawMixedText(_g, ch, tx, 72, meta.isAirPlay ? COL_ACC : COL_DIM, COL_BG, maxW, false);
+    presentRect(tx, 42, TFT_WIDTH - tx, 42);
+    drawMusicProgressAndVol(false, true);
 }
 
 void DisplayUI::drawMusicVolumeBar(float dispVol, uint8_t targetVol, bool activeHighlight, bool pushNow) {
@@ -2350,14 +2853,14 @@ void DisplayUI::drawMusicVolumeBar(float dispVol, uint8_t targetVol, bool active
 
 void DisplayUI::drawMusicProgressAndVol(bool force, bool pushNow) {
     if (!_player || !_player->isPlaying()) return;
-    const StreamMeta& meta = _player->getMeta();
+    const StreamMeta meta = _player->getMetaCopy();
 
     uint8_t vol = _player->getVolume();
     bool paused = _player->isPaused();
     int32_t seekT = _player->getSeekTargetSec();
     uint32_t curSec = (seekT >= 0) ? (uint32_t)seekT : _player->getElapsedSec();
     uint32_t now = millis();
-    bool volActive = (now < _musicVolActiveUntilMs);
+    bool volActive = !timeReached32(now, _musicVolActiveUntilMs);
 
     if (_musicDispVol < 0.0f || force) {
         _musicDispVol = (float)vol;
@@ -2392,7 +2895,8 @@ void DisplayUI::drawMusicProgressAndVol(bool force, bool pushNow) {
         _g->fillRect(0, 184, TFT_WIDTH, 56, COL_BG);
 
         int bx0 = 14, bx1 = TFT_WIDTH - 14, by = 194;
-        _g->fillRoundRect(bx0, by - 2, bx1 - bx0, 5, 2, meta.isLive ? COL_RED : COL_LINE);
+        uint16_t liveCol = meta.isAirPlay ? COL_ACC : COL_RED;
+        _g->fillRoundRect(bx0, by - 2, bx1 - bx0, 5, 2, meta.isLive ? liveCol : COL_LINE);
         if (!meta.isLive && meta.durationSec > 0) {
             float frac = (float)curSec / (float)meta.durationSec;
             if (frac > 1.0f) frac = 1.0f;
@@ -2403,7 +2907,8 @@ void DisplayUI::drawMusicProgressAndVol(bool force, bool pushNow) {
 
         char curBuf[16], totBuf[16];
         snprintf(curBuf, sizeof(curBuf), "%lu:%02lu", (unsigned long)(curSec / 60), (unsigned long)(curSec % 60));
-        if (meta.isLive) strcpy(totBuf, "TRỰC TIẾP");
+        if (meta.isAirPlay) strcpy(totBuf, "AIRPLAY");
+        else if (meta.isLive) strcpy(totBuf, "TRỰC TIẾP");
         else if (meta.durationSec > 0) snprintf(totBuf, sizeof(totBuf), "%lu:%02lu", (unsigned long)(meta.durationSec / 60), (unsigned long)(meta.durationSec % 60));
         else strcpy(totBuf, "--:--");
 
@@ -2413,7 +2918,7 @@ void DisplayUI::drawMusicProgressAndVol(bool force, bool pushNow) {
         _g->drawString(curBuf, bx0, 214);
 
         _g->setTextDatum(MR_DATUM);
-        _g->setTextColor(meta.isLive ? COL_RED : COL_SUB, COL_BG);
+        _g->setTextColor(meta.isLive ? liveCol : COL_SUB, COL_BG);
         _g->drawString(totBuf, bx1, 214);
 
         // Centered Play/Pause glyph
@@ -2533,13 +3038,35 @@ static void drawCompactVolumeBar(LovyanGFX* dst, const lgfx::IFont* fnt, int x, 
 
 void DisplayUI::drawPlayerOSD(LGFX_ST7789* tft, const AVPlayer* player) {
     if (!tft || !player) return;
-    const StreamMeta& meta = player->getMeta();
+    const StreamMeta meta = player->getMetaCopy();
     if (meta.audioOnly) return;
 
     uint8_t vol = player->getVolume();
     int dispW = meta.portrait ? TFT_HEIGHT : TFT_WIDTH;
     int dispH = meta.portrait ? TFT_WIDTH  : TFT_HEIGHT;
     if (tft->width() != dispW || tft->height() != dispH) return;
+
+    if (player->isAlarmRinging()) {
+        int capW = dispW - 16;
+        int capH = 26;
+        int capX = 8;
+        int capY = 2;
+        if (s_osdSpritesReady) {
+            s_osdTopSprite.fillSprite(TFT_BLACK);
+            s_osdTopSprite.fillSmoothRoundRect(capX, capY, capW, capH, 10, COL_SEL);
+            s_osdTopSprite.drawRoundRect(capX, capY, capW, capH, 10, COL_GOLD);
+            s_osdTopSprite.setFont(fontSmall());
+            s_osdTopSprite.setTextDatum(MC_DATUM);
+            s_osdTopSprite.setTextColor(COL_GOLD, COL_SEL);
+            s_osdTopSprite.drawString("HẾT GIỜ / BÁO THỨC · Bấm nút tắt", dispW / 2, capY + capH / 2);
+            tft->startWrite();
+            tft->setClipRect(0, 0, dispW, 30);
+            s_osdTopSprite.pushSprite(tft, 0, 0);
+            tft->clearClipRect();
+            tft->endWrite();
+        }
+        return;
+    }
 
     // 0. Dedicated Sleek Volume-Only Bar (when adjusting volume during Video or TikTok)
     if (player->isVolumeOSDVisible() && !player->isFullOSDVisible()) {
@@ -3045,7 +3572,7 @@ void DisplayUI::drawAnimatedListFrame(float curSel, float curScr, bool isFinal) 
     }
 
     const int hy = y0 + (int)roundf((curSel - curScr) * (float)rh);
-    const bool hasToast = (_toastText.length() > 0 && millis() < _toastExpireMs);
+    const bool hasToast = (_toastText.length() > 0 && !timeReached32(millis(), _toastExpireMs));
     const bool scrolling = (fabsf(_listFromScr - _listToScr) > 0.001f);
 
     // Tight dirty-rect when only the selection pill is gliding (not scrolling the whole list):
@@ -3663,7 +4190,7 @@ void DisplayUI::showPcApps(const std::vector<PcAppItem>& apps) {
                 _pcAppsDirty = true;
                 return;
             }
-            bool hasToast = (_toastText.length() > 0 && millis() < _toastExpireMs);
+            bool hasToast = (_toastText.length() > 0 && !timeReached32(millis(), _toastExpireMs));
             bool anyVisible = false;
             for (int idx : changedIdx) {
                 int slot = idx - _pcAppScroll;
@@ -4942,7 +5469,7 @@ void DisplayUI::drawLilyHomeFrame(const LilyState& st, float curSel, float curSc
 
     int hy = y0 + (int)roundf((curSel - curScr) * (float)rowH);
     bool scrolling = (fabsf(_lilyScrFrom - _lilyScrTo) > 0.001f);
-    bool hasToast = (_toastText.length() > 0 && millis() < _toastExpireMs);
+    bool hasToast = (_toastText.length() > 0 && !timeReached32(millis(), _toastExpireMs));
 
     int dirtyTop = 34;
     int dirtyBot = 208;
@@ -5484,6 +6011,7 @@ void DisplayUI::drawLoadingSpinner(uint8_t step) {
 }
 
 void DisplayUI::showPlayer() {
+    wakePanelIfSleeping();
     _screen = Screen::PLAYER;
     _tkOkPending = false;
     cancelAllAnims();
@@ -5500,6 +6028,10 @@ void DisplayUI::showPlayer() {
 
     if (_inPortrait) {
         setPortraitMode(false);
+    }
+
+    if (_player && _player->isAirPlay()) {
+        _playerReturnScreen = Screen::HOME;
     }
 
     if (_player && _player->isAudioOnly()) {
@@ -5574,6 +6106,7 @@ void DisplayUI::redrawCurrentScreen() {
         case Screen::LILY_SCAN:       drawLilyScanAll(); present(); break;
         case Screen::LILY_VIEW:       drawLilyViewAll(); present(); break;
         case Screen::TIKTOK_WAIT:     drawTikTokStatusScreen(_tkLastTitle.c_str(), _tkLastSub.c_str()); break;
+        case Screen::GAME_PLAY:       _games.redraw(); break;
         case Screen::PLAYER:
             if (_player && _player->isAudioOnly()) drawMusicPlayerStatic();
             else if (_player) _player->triggerOSD(OSD_TIMEOUT_MS);
@@ -5590,11 +6123,16 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
 
     if (_panelSleeping) {
         if (!isRepeat) {
-            if (_tft) {
-                TftLockGuard lock;
-                _tft->writecommand(0x29); // DISPON
-            }
-            _panelSleeping = false;
+            wakePanelIfSleeping();
+            redrawCurrentScreen();
+        }
+        return;
+    }
+
+    if (_clockTools.activeAlert != AlertKind::NONE || (_player && _player->isAlarmRinging())) {
+        if (!isRepeat) {
+            _clockTools.dismissAlert();
+            if (_player) _player->stopAlarmRing();
             redrawCurrentScreen();
         }
         return;
@@ -5608,41 +6146,221 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
     }
 
     if (_screen == Screen::CLOCK_WEATHER) {
-        if (ev == BtnEvent::LEFT) {
+        if (_clockPage == 5 && _clockTools.tmAdjusting) {
+            if (ev == BtnEvent::UP || ev == BtnEvent::DOWN) {
+                _clockTools.tmAdjustField((ev == BtnEvent::UP) ? 1 : -1, isRepeat);
+                drawClockPage();
+            } else if (ev == BtnEvent::OK && !isRepeat) {
+                _clockTools.tmConfirmAdjust();
+                drawClockPage();
+            } else if (ev == BtnEvent::BACK && !isRepeat) {
+                _clockTools.tmCancelAdjust();
+                drawClockPage();
+            }
+            return;
+        }
+
+        if (_clockPage == 6 && _clockTools.almAdjusting) {
+            if (ev == BtnEvent::UP || ev == BtnEvent::DOWN) {
+                _clockTools.almAdjustField((ev == BtnEvent::UP) ? 1 : -1);
+                drawClockPage();
+            } else if (ev == BtnEvent::OK && !isRepeat) {
+                _clockTools.almConfirmAdjust();
+                saveAlarmNvs();
+                char ab[32];
+                snprintf(ab, sizeof(ab), "Đã lưu báo thức %02u:%02u",
+                         (unsigned)_clockTools.almHour, (unsigned)_clockTools.almMin);
+                drawClockPage();
+                showToast(ab, 1200);
+            } else if (ev == BtnEvent::BACK && !isRepeat) {
+                _clockTools.almCancelAdjust();
+                drawClockPage();
+            }
+            return;
+        }
+
+        int slideDir = 0;
+        if (_clockPage == 5 && !_clockTools.tmRunning && !_clockTools.tmPaused) {
+            if (!isRepeat) {
+                if (ev == BtnEvent::LEFT) {
+                    if (_clockTools.tmFocus == 1 || _clockTools.tmFocus == 2) {
+                        _clockTools.tmFocus--;
+                        drawClockPage();
+                        return;
+                    }
+                    if (_clockTools.tmFocus == 4) {
+                        _clockTools.tmFocus = 3;
+                        drawClockPage();
+                        return;
+                    }
+                    slideDir = -1;
+                } else if (ev == BtnEvent::RIGHT) {
+                    if (_clockTools.tmFocus == 0 || _clockTools.tmFocus == 1) {
+                        _clockTools.tmFocus++;
+                        drawClockPage();
+                        return;
+                    }
+                    if (_clockTools.tmFocus == 3) {
+                        _clockTools.tmFocus = 4;
+                        drawClockPage();
+                        return;
+                    }
+                    slideDir = 1;
+                } else if (ev == BtnEvent::DOWN) {
+                    if (_clockTools.tmFocus <= 2) {
+                        _clockTools.tmFocus = 3;
+                        drawClockPage();
+                    }
+                    return;
+                } else if (ev == BtnEvent::UP) {
+                    if (_clockTools.tmFocus == 3) {
+                        _clockTools.tmFocus = 1;
+                        drawClockPage();
+                    } else if (_clockTools.tmFocus == 4) {
+                        _clockTools.tmFocus = 2;
+                        drawClockPage();
+                    }
+                    return;
+                } else if (ev == BtnEvent::OK) {
+                    if (_clockTools.tmFocus <= 2) {
+                        _clockTools.tmBeginAdjust();
+                        drawClockPage();
+                    } else if (_clockTools.tmFocus == 3) {
+                        if (_clockTools.tmStartOrToggle(monotonicMs64())) {
+                            _lastTmDispSec = 0xFFFFFFFFFFFFFFFFULL;
+                            drawClockPage();
+                        } else {
+                            _clockTools.tmFocus = 1;
+                            drawClockPage();
+                            showToast("Hãy đặt thời gian > 0", 1400);
+                        }
+                    } else {
+                        _clockTools.tmCyclePreset(1);
+                        drawClockPage();
+                    }
+                    return;
+                } else if (ev == BtnEvent::BACK) {
+                    showHome(true);
+                    return;
+                }
+            }
+            if (slideDir == 0) return;
+        } else if (_clockPage == 6) {
+            if (!isRepeat) {
+                if (ev == BtnEvent::LEFT) {
+                    if (_clockTools.almFocus == 1) {
+                        _clockTools.almFocus = 0;
+                        drawClockPage();
+                        return;
+                    }
+                    slideDir = -1;
+                } else if (ev == BtnEvent::RIGHT) {
+                    if (_clockTools.almFocus == 0) {
+                        _clockTools.almFocus = 1;
+                        drawClockPage();
+                        return;
+                    }
+                    slideDir = 1;
+                } else if (ev == BtnEvent::DOWN) {
+                    if (_clockTools.almFocus <= 1) {
+                        _clockTools.almFocus = 2;
+                        drawClockPage();
+                    }
+                    return;
+                } else if (ev == BtnEvent::UP) {
+                    if (_clockTools.almFocus == 2) {
+                        _clockTools.almFocus = 0;
+                        drawClockPage();
+                    }
+                    return;
+                } else if (ev == BtnEvent::OK) {
+                    if (_clockTools.almFocus <= 1) {
+                        _clockTools.almBeginAdjust();
+                        drawClockPage();
+                    } else {
+                        _clockTools.almToggle();
+                        saveAlarmNvs();
+                        drawClockPage();
+                    }
+                    return;
+                } else if (ev == BtnEvent::BACK) {
+                    showHome(true);
+                    return;
+                }
+            }
+            if (slideDir == 0) return;
+        } else if (ev == BtnEvent::LEFT || ev == BtnEvent::RIGHT) {
+            slideDir = (ev == BtnEvent::RIGHT) ? 1 : -1;
+        }
+
+        if (slideDir != 0) {
             uint8_t prevPage = _clockPage;
             _pcAnimating = false;
-            _clockPage = (_clockPage + CLOCK_PAGES - 1) % CLOCK_PAGES;
+            _clockTools.tmAdjusting = false;
+            _clockTools.almAdjusting = false;
+            _clockPage = (uint8_t)((_clockPage + CLOCK_PAGES + slideDir) % CLOCK_PAGES);
+            if (_clockPage == 5) _clockTools.tmFocus = (slideDir > 0) ? 1 : 2;
+            else if (_clockPage == 6) _clockTools.almFocus = (slideDir > 0) ? 0 : 1;
             if (prevPage == 3 || prevPage == 0) scrubLcdRetention();
             if (_clockPage == 3 && _net && _net->isConnected()) {
                 _lastPcReqMs = millis();
                 _net->sendRequestPcStats();
             }
-            _g->fillScreen(COL_BG);
+            _lastSwDrawMs = 0;
+            _lastTmDispSec = 0xFFFFFFFFFFFFFFFFULL;
+            _lastAlarmWallMin = -1;
+            bool night = isNightHourActive() && (_clockPage == 0);
+            _g->fillScreen(night ? (uint16_t)0x0000 : COL_BG);
             if (_clockPage == 0) drawClockMainPage();
             else if (_clockPage == 1) drawForecastPage();
             else if (_clockPage == 2) drawCalendarPage();
-            else drawPcMonitorPage(true);
+            else if (_clockPage == 3) drawPcMonitorPage(true);
+            else if (_clockPage == 4) drawStopwatchPage();
+            else if (_clockPage == 5) drawTimerPage();
+            else drawAlarmPage();
             drawPageDots(_clockPage);
-            startScreenSlide(-1);
-        } else if (ev == BtnEvent::RIGHT) {
-            uint8_t prevPage = _clockPage;
-            _pcAnimating = false;
-            _clockPage = (_clockPage + 1) % CLOCK_PAGES;
-            if (prevPage == 3 || prevPage == 0) scrubLcdRetention();
-            if (_clockPage == 3 && _net && _net->isConnected()) {
-                _lastPcReqMs = millis();
-                _net->sendRequestPcStats();
+            startScreenSlide(slideDir);
+        } else if (ev == BtnEvent::BACK) {
+            showHome(true);
+        } else if (_clockPage == 2) {
+            if (ev == BtnEvent::UP || ev == BtnEvent::DOWN) {
+                _calMonthOffset += (ev == BtnEvent::DOWN) ? 1 : -1;
+                drawClockPage();
+            } else if (ev == BtnEvent::OK && !isRepeat) {
+                showHome(true);
             }
-            _g->fillScreen(COL_BG);
-            if (_clockPage == 0) drawClockMainPage();
-            else if (_clockPage == 1) drawForecastPage();
-            else if (_clockPage == 2) drawCalendarPage();
-            else drawPcMonitorPage(true);
-            drawPageDots(_clockPage);
-            startScreenSlide(1);
-        } else if (_clockPage == 2 && (ev == BtnEvent::UP || ev == BtnEvent::DOWN)) {
-            _calMonthOffset += (ev == BtnEvent::DOWN) ? 1 : -1;
-            drawClockPage();
+        } else if (_clockPage == 4) {
+            if (!isRepeat) {
+                if (ev == BtnEvent::OK) {
+                    _clockTools.swToggle(monotonicMs64());
+                    _lastSwDrawMs = 0;
+                    drawClockPage();
+                } else if (ev == BtnEvent::UP) {
+                    if (_clockTools.swRecordLap(monotonicMs64())) {
+                        drawClockPage();
+                    }
+                } else if (ev == BtnEvent::DOWN) {
+                    if (_clockTools.swReset()) {
+                        _lastSwDrawMs = 0;
+                        drawClockPage();
+                    } else {
+                        showToast("Tạm dừng (OK) trước khi đặt lại", 1300);
+                    }
+                }
+            }
+        } else if (_clockPage == 5) {
+            if (!isRepeat) {
+                if (ev == BtnEvent::OK) {
+                    _clockTools.tmStartOrToggle(monotonicMs64());
+                    _lastTmDispSec = 0xFFFFFFFFFFFFFFFFULL;
+                    drawClockPage();
+                } else if (ev == BtnEvent::DOWN) {
+                    _clockTools.tmReset();
+                    _clockTools.tmFocus = 3;
+                    _lastTmDispSec = 0xFFFFFFFFFFFFFFFFULL;
+                    drawClockPage();
+                }
+            }
         } else {
             showHome(true);
         }
@@ -6006,7 +6724,7 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
 
         case Screen::LILY_SCAN: {
             if (_lilyModePicker) {
-                if (ev == BtnEvent::BACK) {
+            if (ev == BtnEvent::BACK) {
                     showHome(true);
                     return;
                 }
@@ -6118,12 +6836,12 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
             }
             // Brief guard right after card flip/advance to eliminate accidental double-tap grading
             if ((st.scr == "front" || st.scr == "back" || st.scr == "example") &&
-                nowMs < _lilyCardGuardMs && ev != BtnEvent::BACK && ev != BtnEvent::UP && ev != BtnEvent::DOWN) {
+                !timeReached32(nowMs, _lilyCardGuardMs) && ev != BtnEvent::BACK && ev != BtnEvent::UP && ev != BtnEvent::DOWN) {
                 return;
             }
 
             if (isLilyListScr(st.scr) || !st.valid || st.scr == "empty") {
-                if (ev == BtnEvent::BACK) {
+            if (ev == BtnEvent::BACK) {
                     if (st.valid && (st.scr == "quiz_pick" || st.scr == "loop_pick" || st.scr == "reset_pick")) {
                         _lily->sendCmd("go_home", 0);
                     } else {
@@ -6163,7 +6881,7 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
                     showToast(_lilyAutoTts ? "Tự phát âm: BẬT" : "Tự phát âm: TẮT", 900);
                 }
             } else if (st.scr == "front") {
-                if (ev == BtnEvent::BACK) {
+            if (ev == BtnEvent::BACK) {
                     _lily->sendCmd("go_home", 0);
                 } else if (ev == BtnEvent::UP || ev == BtnEvent::DOWN) {
                     adjustLilyVolume((ev == BtnEvent::UP) ? 1 : -1);
@@ -6194,7 +6912,7 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
                     }
                 }
             } else if (st.scr == "back") {
-                if (ev == BtnEvent::BACK) {
+            if (ev == BtnEvent::BACK) {
                     _lily->sendCmd("go_home", 0);
                 } else if (ev == BtnEvent::UP || ev == BtnEvent::DOWN) {
                     adjustLilyVolume((ev == BtnEvent::UP) ? 1 : -1);
@@ -6250,7 +6968,7 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
                 }
             } else if (st.scr == "quiz") {
                 if (isRepeat) return;
-                if (ev == BtnEvent::BACK) {
+            if (ev == BtnEvent::BACK) {
                     _lily->sendCmd("go_home", 0);
                 } else if (ev == BtnEvent::OK) {
                     if (st.hz.length() > 0) _lily->sendTtsCmd(st.hz);
@@ -6312,7 +7030,7 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
 
         case Screen::PLAYER: {
             if (_player && _player->isTikTok()) {
-                if (ev == BtnEvent::BACK) {
+            if (ev == BtnEvent::BACK) {
                     _tkOkPending = false;
                     _player->endStream();
                     _net->sendStop();
@@ -6333,6 +7051,18 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
                         _tkOkPending = true;
                         _tkOkPendingMs = nowMs;
                     }
+                }
+                break;
+            }
+            if (_player && _player->isAirPlay()) {
+                if (ev == BtnEvent::BACK) {
+                    _player->endStream();
+                    _net->disconnectAirPlay();
+                    showHome(true);
+                    showToast("Đã ngắt AirPlay-S3", 1600);
+                } else if (ev == BtnEvent::OK && !isRepeat) {
+                    _player->setPaused(!_player->isPaused());
+                    drawMusicProgressAndVol(false, true);
                 }
                 break;
             }
@@ -6364,6 +7094,68 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
 // ============================================================================
 void DisplayUI::tick() {
     uint32_t now = millis();
+
+    // Background 64-bit Clock Tools (999h Stopwatch + Countdown Timer + Daily Alarm) run on ALL screens
+    bool swJustCapped = false;
+    bool validWall = false;
+    int yr = 0, mo = 0, md = 0, hr = 0, mn = 0, sc = 0;
+    {
+        time_t tWall = time(nullptr);
+        if (tWall > 1700000000L) {
+            struct tm ti;
+            localtime_r(&tWall, &ti);
+            validWall = true;
+            yr = ti.tm_year + 1900;
+            mo = ti.tm_mon + 1;
+            md = ti.tm_mday;
+            hr = ti.tm_hour;
+            mn = ti.tm_min;
+            sc = ti.tm_sec;
+        }
+    }
+    AlertKind wasAlert = _clockTools.activeAlert;
+    AlertKind firedAlert = _clockTools.tick(monotonicMs64(), validWall, yr, mo, md, hr, mn, sc, swJustCapped);
+
+    if (swJustCapped) {
+        if (_player) _player->playShortBeep();
+        showToast("Đã đạt tối đa 999 giờ", 2200);
+        if (_screen == Screen::CLOCK_WEATHER && _clockPage == 4) {
+            drawClockPage();
+        }
+    }
+    if (firedAlert != AlertKind::NONE) {
+        wakePanelIfSleeping();
+        if (_player) _player->startAlarmRing(45000UL);
+        _lastAlarmBlinkMs = now;
+        _alarmBlinkOn = true;
+        if (_screen == Screen::CLOCK_WEATHER && _clockPage == 5 && firedAlert == AlertKind::TIMER_DONE) {
+            drawClockPage();
+        } else if (_screen == Screen::PLAYER && _player && !_player->isAudioOnly()) {
+            _player->triggerOSD(45000UL);
+        } else if (_screen != Screen::BOOT) {
+            drawAlarmOverlay();
+            present();
+        }
+    } else if (wasAlert != AlertKind::NONE && _clockTools.activeAlert == AlertKind::NONE) {
+        if (_player) _player->stopAlarmRing();
+        if (_screen != Screen::BOOT) {
+            redrawCurrentScreen();
+        }
+    }
+    if (_clockTools.activeAlert != AlertKind::NONE) {
+        if (_screen == Screen::PLAYER && _player && !_player->isAudioOnly()) {
+            if (now - _lastAlarmBlinkMs >= 800UL) {
+                _lastAlarmBlinkMs = now;
+                _player->triggerOSD(2000UL);
+            }
+        } else if (_screen != Screen::BOOT && (now - _lastAlarmBlinkMs >= 400UL)) {
+            _lastAlarmBlinkMs = now;
+            _alarmBlinkOn = !_alarmBlinkOn;
+            drawAlarmOverlay();
+            presentRect(34, 54, 252, 132);
+        }
+        return;
+    }
 
     // Active 60 FPS Mini-Game loop
     if (_screen == Screen::GAME_PLAY) {
@@ -6553,7 +7345,7 @@ void DisplayUI::tick() {
                     int dy = (int)roundf(18.0f * (1.0f - e));
                     drawLilyCardContent(st, 0, -1.0f, -1.0f, dy);
                 }
-                if (_toastText.length() > 0 && now < _toastExpireMs) {
+                if (_toastText.length() > 0 && !timeReached32(now, _toastExpireMs)) {
                     drawToastOverlay();
                     present();
                 } else {
@@ -6611,7 +7403,7 @@ void DisplayUI::tick() {
     _wasNetConnected = netConn;
 
     // Clear expired toast (defer while an animation is actively gliding)
-    if (_toastText.length() > 0 && now >= _toastExpireMs && !isAnimating()) {
+    if (_toastText.length() > 0 && timeReached32(now, _toastExpireMs) && !isAnimating()) {
         _toastText = "";
         if (_screen != Screen::PLAYER && _screen != Screen::BOOT) {
             redrawCurrentScreen();
@@ -6655,7 +7447,7 @@ void DisplayUI::tick() {
     // Live top-bar clock & Wi-Fi signal update on ALL screens with a header (0.5ms partial push)
     refreshHeaderStatusIfNeeded(now);
 
-    // Clock & Weather live updates
+    // Clock, Weather, Stopwatch, Timer & Alarm live updates
     if (_screen == Screen::CLOCK_WEATHER) {
         if (_clockPage == 0 && (now - _lastClockTickMs >= 1000)) {
             _lastClockTickMs = now;
@@ -6668,6 +7460,29 @@ void DisplayUI::tick() {
             }
             if (curMin != _lastClockMin) {
                 drawClockPage();
+            }
+        } else if (_clockPage == 4 && _clockTools.swRunning && (now - _lastSwDrawMs >= 100UL)) {
+            _lastSwDrawMs = now;
+            drawStopwatchDigitsOnly();
+            presentRect(12, 56, 296, 62);
+        } else if (_clockPage == 5 && _clockTools.tmRunning && !_clockTools.tmAdjusting) {
+            uint64_t remMs = _clockTools.tmCurrentRemainMs(monotonicMs64());
+            uint64_t dispSec = (remMs > 0ULL) ? ((remMs + 999ULL) / 1000ULL) : 0ULL;
+            if (dispSec != _lastTmDispSec) {
+                _lastTmDispSec = dispSec;
+                drawTimerDigitsOnly();
+                presentRect(12, 56, 296, 84);
+            }
+        } else if (_clockPage == 6 && !_clockTools.almAdjusting && (now - _lastClockTickMs >= 1000UL)) {
+            _lastClockTickMs = now;
+            time_t tNow = time(nullptr);
+            if (tNow > 1700000000L) {
+                struct tm ti;
+                localtime_r(&tNow, &ti);
+                int curMin = ti.tm_hour * 60 + ti.tm_min;
+                if (curMin != _lastAlarmWallMin) {
+                    drawClockPage();
+                }
             }
         }
         if (_clockPage == 3 && _net && _net->isConnected() && (now - _lastPcReqMs >= 1500UL)) {
@@ -6742,7 +7557,7 @@ void DisplayUI::tick() {
             if (!_slideAnimating && _lilyCardAnim == LilyCardAnimKind::NONE &&
                 (st.scr == "front" || st.scr == "back" || st.scr == "quiz")) {
                 drawLilyCardContent(st, 0, -1.0f, -1.0f, 0);
-                if (_toastText.length() > 0 && now < _toastExpireMs) {
+                if (_toastText.length() > 0 && !timeReached32(now, _toastExpireMs)) {
                     drawToastOverlay();
                     present();
                 } else {

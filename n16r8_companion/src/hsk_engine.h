@@ -71,6 +71,7 @@ private:
     HskCardRec* _cards = nullptr;
     uint32_t    _cardCount = 0;
     HskSrsRec*  _srs = nullptr;
+    uint32_t    _masteredCache = 0;
 
     File        _fontFile;
     uint32_t*   _fontCps = nullptr;
@@ -140,6 +141,7 @@ private:
     bool loadCards();
     bool loadFont();
     bool loadSrs();
+    void recomputeMasteredLocked();
     void saveSrs();
     void flushSrsIfDirty();
     void saveActiveCat();

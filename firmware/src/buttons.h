@@ -41,6 +41,7 @@ public:
     // Optional callback invoked every scan cycle (~2ms) from the button task.
     void setTickCallback(void (*fn)()) { _tick = fn; }
     bool isLastRepeat() const { return _lastRepeat; }
+    bool isFastRepeat() const { return _fastRepeat; }
 
 private:
     struct BtnState {
@@ -61,6 +62,7 @@ private:
     bool        (*_fast)(BtnEvent) = nullptr;
     void        (*_tick)() = nullptr;
     volatile bool _lastRepeat = false;
+    volatile bool _fastRepeat = false;
 
     static void taskEntry(void* arg);
     void scanLoop();

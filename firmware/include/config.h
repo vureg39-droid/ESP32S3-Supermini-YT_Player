@@ -87,5 +87,7 @@
 // ============================================================================
 #define LILYLINK_UDP_PORT      8895
 #define LILYLINK_TCP_PORT      8896
+#define AIRPLAY_BRIDGE_TCP_PORT 8897
+#define AIRPLAY_WAKE_UDP_PORT   8898
 #define COMPANION_HSK_TCP_PORT 8899
 #define TTS_RING_BYTES      98304   // 96KB PSRAM (~2.23s @ 22050Hz; peaks ~64KB with N16R8 lead pacing, keeps PSRAM/SRAM abundant)

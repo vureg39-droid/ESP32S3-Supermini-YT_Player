@@ -19,7 +19,7 @@ struct TftLockGuard {
     TftLockGuard() {
         SemaphoreHandle_t m = tftSpiMutex();
         if (m) {
-            locked = (xSemaphoreTakeRecursive(m, pdMS_TO_TICKS(150)) == pdTRUE);
+            locked = (xSemaphoreTakeRecursive(m, pdMS_TO_TICKS(500)) == pdTRUE);
         }
     }
     ~TftLockGuard() {

@@ -46,7 +46,7 @@ void Buttons::taskEntry(void* arg) {
 }
 
 void Buttons::emit(BtnEvent ev, bool isRepeat) {
-    _lastRepeat = isRepeat;
+    _fastRepeat = isRepeat;
     if (_fast && _fast(ev)) return;       // handled instantly (e.g. volume/seek)
     uint8_t v = ((uint8_t)ev & 0x7F) | (isRepeat ? 0x80 : 0x00);
     xQueueSend(_queue, &v, 0);            // drop if full (never blocks)

@@ -1,8 +1,8 @@
-# ESP32-S3 SuperMini YouTube Player, TikTok Feed, N16R8 HSK Companion & PC Controller
+# ESP32-S3 SuperMini YouTube Player, AirPlay-S3, TikTok Feed, N16R8 HSK Companion & PC Controller
 
 Hệ sinh thái **2 mạch ESP32-S3 + PC Python Server** giao diện **Obsidian + Sky Cyan** đồng nhất:
 1. **ESP32-S3 SuperMini** *(2MB Quad PSRAM / 4MB Flash)* + màn **TFT 2.0" ST7789V (320×240)** + loa **I2S MAX98357A** + **6 nút nhấn điều hướng** + **LED RGB (GPIO 48)**.
-2. **ESP32-S3 N16R8 Companion** *(8MB Octal PSRAM / 16MB Flash)* + màn **TFT 1.54" ST7789 (240×240)**: Nút đồng hành chứa **kho từ vựng Anki HSK 1–9 (11.504 thẻ)**, **kho nhạc Lo-fi offline IMA-ADPCM 4:1**, đồng bộ **thời tiết & tin tức VNExpress (HTTPS Core 0)**, **Pomodoro**, và bộ tổng hợp phát âm **TTS trực tiếp qua LAN** ngay cả khi tắt PC.
+2. **ESP32-S3 N16R8 Companion** *(8MB Octal PSRAM / 16MB Flash)* + màn **TFT 1.54" ST7789 (240×240)**: Nút đồng hành kiêm **Bộ thu AirPlay (`Airplay-S3`)**, chứa **kho từ vựng Anki HSK 1–9 (11.504 thẻ)**, **kho nhạc Lo-fi offline IMA-ADPCM 4:1**, đồng bộ **thời tiết & tin tức VNExpress (HTTPS Core 0)**, **Pomodoro**, và bộ tổng hợp phát âm **TTS trực tiếp qua LAN** ngay cả khi tắt PC.
 3. **PC Python Server & Web Dashboard** (`server/`): Stream YouTube/Radio/TikTok tốc độ cao qua UDP/TCP, điều khiển & giám sát PC theo thời gian thực.
 
 ---
@@ -17,6 +17,14 @@ Hệ sinh thái **2 mạch ESP32-S3 + PC Python Server** giao diện **Obsidian 
   - Hỗ trợ đồng bộ phiên đăng nhập tài khoản TikTok để lấy feed *For You* cá nhân hóa.
 - **LED RGB nháy theo âm Bass (`GPIO 48`)**: Bộ lọc thông thấp 2 cực cô lập dải bass (<140Hz), chỉ nháy theo nhịp bass và tắt hoàn toàn khi im lặng hoặc trong giờ ngủ.
 
+### 🍏 AirPlay Audio (`Airplay-S3`) — Kết nối & Phát nhạc tự động từ iPhone/Mac
+- **Kiến trúc giải mã trên N16R8 + truyền PCM sang SuperMini**:
+  - N16R8 chạy máy chủ **RAOP / AirPlay 1** (`RTSP:5000`, `RTP:6000–6002`), giải mã **RSA-2048 + AES-CBC + ALAC thuần C++** (`alac_decoder.cpp/.h`), kết hợp đệm vòng PSRAM chống giật nhịp, khôi phục gói tin mất (resend) và giữ sống phiên khi iPhone tạm dừng (`PAUSE` keepalive).
+  - Âm thanh PCM chuẩn hóa được đẩy trực tiếp qua cầu nối LAN **TCP `8897` + UDP wake `8898`** sang SuperMini để phát qua MAX98357A.
+- **Kết nối & ngắt hoàn toàn tự động**:
+  - Khi iPhone/iPad/Mac chọn loa **`Airplay-S3`**, N16R8 tự đánh thức SuperMini vào thẳng giao diện **Trình phát nhạc (Equalizer FFT 32 cột, chỉnh âm lượng)** và hiển thị trạng thái kết nối AirPlay trên thanh trạng thái của **cả 2 mạch**.
+  - Khi bấm **`BACK`** trên SuperMini, mạch tự động ngắt phiên AirPlay hiện tại với iPhone sạch sẽ.
+
 ### 🎨 Giao diện 60 FPS & Sảnh chính 12 danh mục (2 trang)
 - Double-buffer toàn màn hình `320×240` trên PSRAM, SPI DMA `80 MHz`, chuyển động `easeOutQuart` 60 FPS và hiệu chuẩn ST7789V chống lưu ảnh IPS (`scrubLcdRetention()`).
 - **Trang 1/2**: *Tìm kiếm* (bộ gõ ảo Telex + gợi ý trực tiếp), *TikTok*, *Đề xuất*, *Radio* (hỗ trợ cả **Nhạc offline trên N16R8** khi PC tắt), *Yêu thích*, *Lịch sử*.
@@ -26,6 +34,7 @@ Hệ sinh thái **2 mạch ESP32-S3 + PC Python Server** giao diện **Obsidian 
 - **Màn hình TFT 1.54" 240×240 (ST7789 + LovyanGFX)**:
   - Sprite 16-bit trên 8MB PSRAM, font tiếng Việt VLW có dấu (`14px / 19px / 50px`).
   - **5 trang xoay vòng / khóa trang qua nút BOOT**: *Trang chủ (Đồng hồ + Thời tiết + HSK / Trạng thái đang phát)* → *Giám sát PC* → *Thời tiết & Tin mới VNExpress* → *Hệ thống (IP/PSRAM/LittleFS)* → *Tiến độ HSK 1–9 / Pomodoro*.
+  - **Đổi Wi-Fi mọi lúc bằng nút BOOT**: Nhấn giữ **`BOOT` (`GPIO 0`) 5 giây** (có thanh tiến trình trên màn hình) để mở lại cổng cấu hình Wi-Fi **`N16R8-Companion-Setup`**.
   - **Tiết kiệm pin thông minh**: Tự giảm độ sáng đèn nền (`BL_IDLE`) sau 60s không tương tác và giảm sâu vào ban đêm (`22:30–06:30`), tự bật sáng khi kết nối SuperMini hoặc phát video.
 - **Chế độ đôi trong mục `LilyGO` trên SuperMini**:
   1. **Ghép nối LilyGO T-Display-S3**: Quét UDP (`8895`), lưu IP 1 chạm (`lily_ip`), chiếu giao diện & điều khiển thẻ từ xa qua TCP (`8896`).
@@ -36,9 +45,13 @@ Hệ sinh thái **2 mạch ESP32-S3 + PC Python Server** giao diện **Obsidian 
      - **Quản lý & Reset tiến độ SRS**: Bấm **`OK` 2 lần** trong mục *Reset tiến độ* trên SuperMini hoặc chọn cấp cần reset/sao lưu/khôi phục file `srs.bin` trên Web Portal.
 - **Hoạt động độc lập khi tắt PC / mất Router**: Tự mở điểm phát **SoftAP `N16R8-Direct`** (`192.168.4.1`) để SuperMini tự bám vào học HSK, xem thời tiết cache & nghe nhạc offline IMA-ADPCM (`http://n16r8.local/`).
 
-### 💻 Điều khiển PC & 12 Mini-Game 60 FPS Độc Lập
+### 💻 Điều khiển PC, Đồng hồ 7 trang & 12 Mini-Game 60 FPS Độc Lập
 - **Mở App PC / Phím tắt PC**: Mở/đóng app (bấm `2×OK` hoặc `Phải` để đóng), chụp màn hình PC, khóa màn hình, media, âm lượng PC.
-- **Đồng hồ 4 trang**: Đồng hồ + Âm lịch → Dự báo 5 ngày → Lịch tháng → Giám sát PC (CPU / RAM / Disk / Mạng + biểu đồ sparkline).
+- **Đồng hồ 7 trang (`clock_tools.h`)**:
+  - **Trang 0–3**: Đồng hồ + Âm lịch + Thời tiết → Dự báo 5 ngày → Lịch tháng → Giám sát PC (CPU / RAM / Disk / Mạng + biểu đồ sparkline).
+  - **Trang 4 — Bấm giờ (Stopwatch, tối đa `999:59:59.9`)**: `OK` chạy/dừng, `Lên` ghi vòng (tối đa 4 vòng gần nhất), `Xuống` đặt lại.
+  - **Trang 5 — Hẹn giờ (Countdown Timer, tối đa `999:59:59`)**: 8 mốc nhanh (`1p, 5p, 10p, 15p, 25p, 30p, 1h, 2h`); chọn trực tiếp `Giờ / Phút / Giây / Bắt đầu / Mốc nhanh` (`Trái/Phải/Lên/Xuống`) → **`OK`** khóa chỉnh (viền vàng + `▲/▼`) → **`Lên/Xuống`** đổi giá trị (tăng tốc `+1/+5/+10` ở ô Giờ) → **`OK`** xác nhận (`Back` hủy). Khi hết giờ tự phát chuông 3 nốt I2S, hiện modal cảnh báo toàn màn hình và nháy LED RGB.
+  - **Trang 6 — Báo thức hằng ngày (`HH:MM`, lưu NVS)**: Cùng cơ chế `OK -> Lên/Xuống -> OK` để chỉnh giờ/phút và bật/tắt báo thức, hiển thị đếm ngược theo giờ NTP, chuông 3 nốt I2S + modal toàn màn hình khi đến giờ.
 - **12 Mini-Game 60 FPS (chơi offline không cần Wi-Fi)**: *Rắn săn mồi*, *Xếp gạch (Tetris có bóng rơi)*, *Chim bay*, *2048*, *Phá gạch (Breakout)*, *Khủng long chạy*, *Bắn phi thuyền*, *Bóng bàn AI*, *Đẩy thùng (Sokoban)*, *Cờ Caro AI (9×9)*, *Lật thẻ nhớ*, *Dò mìn* — lưu kỷ lục vào NVS.
 
 ---
@@ -80,7 +93,7 @@ Hệ sinh thái **2 mạch ESP32-S3 + PC Python Server** giao diện **Obsidian 
 |---|---|---|
 | TFT 1.54" 240×240 `SCL / SDA` | `GPIO 42 / GPIO 41` | SPI 40 MHz (`SPI2_HOST`) |
 | TFT `RST / DC / CS / BL` | `GPIO 10 / 9 / 8 / 18` | Hỗ trợ điều chỉnh độ sáng PWM qua chân `BL=18` |
-| Nút **BOOT** | `GPIO 0` | Bấm ngắn đổi trang TFT (`0..4` & Auto) · Giữ **3 giây** mở Portal `N16R8-Companion-Setup` |
+| Nút **BOOT** | `GPIO 0` | Bấm ngắn đổi trang TFT (`0..4` & Auto) · Giữ **5 giây** mở Portal `N16R8-Companion-Setup` |
 | LED RGB WS2812 | `GPIO 48` | Báo trạng thái Wi-Fi / PC / LilyLink S3 Mini (tắt ban đêm) |
 
 ---
@@ -88,7 +101,14 @@ Hệ sinh thái **2 mạch ESP32-S3 + PC Python Server** giao diện **Obsidian 
 ## 3. Hướng dẫn thao tác nhanh
 
 - **YouTube / Nhạc**: `Lên/Xuống` chỉnh âm lượng · `Trái/Phải` tua · `OK` phát/dừng · `Back` thoát *(giữ phát nền nếu đang nghe nhạc)*.
+- **AirPlay (`Airplay-S3`)**: Chọn `Airplay-S3` trên iPhone/Mac để tự kết nối & mở trình phát nhạc FFT · `Lên/Xuống` chỉnh âm lượng trên SuperMini · `Back` ngắt kết nối AirPlay với iPhone.
 - **TikTok Feed**: `Lên/Xuống` chuyển clip trước/kế · `Trái/Phải` giảm/tăng âm lượng · `OK` tạm dừng · **`2×OK`** xoay khung hình `0° / 90° / 180° / 270°` · `Back` thoát.
+- **Đồng hồ 7 trang**:
+  - **Trang 0–3**: `Trái/Phải` chuyển trang · Trang Lịch (2) dùng `Lên/Xuống` đổi tháng.
+  - **Trang 4 (Bấm giờ)**: `OK` chạy/dừng · `Lên` ghi vòng · `Xuống` đặt lại.
+  - **Trang 5 (Hẹn giờ)**: `Trái/Phải/Lên/Xuống` chọn `Giờ / Phút / Giây / Bắt đầu / Mốc nhanh` → `OK` vào chế độ chỉnh (`Lên/Xuống` đổi giá trị, `OK` xác nhận, `Back` hủy) · Khi đang đếm: `OK` tạm dừng/tiếp, `Xuống` đặt lại.
+  - **Trang 6 (Báo thức)**: `Trái/Phải/Lên/Xuống` chọn `Giờ / Phút / Đang bật-tắt` → `OK` vào chế độ chỉnh (`Lên/Xuống` đổi, `OK` xác nhận & lưu NVS) hoặc bật/tắt báo thức.
+  - *(Khi chuông Hẹn giờ / Báo thức kêu: bấm **nút bất kỳ** để tắt thông báo).*
 - **HSK 1–9 / LilyGO (`LILY_VIEW`)**:
   - **Sảnh bộ thẻ / Chọn cấp**: `Lên/Xuống` chọn cấp · `Trái` tích chọn bộ thẻ · `Phải` bật/tắt tự phát âm (`TTS`) · `OK` bắt đầu · `Back` quay lại.
   - **Mặt trước (`front`)**: `Lên/Xuống` chỉnh âm lượng · `Trái` hiện Pinyin · `Phải` đọc từ · `OK` lật thẻ.
@@ -104,12 +124,16 @@ Hệ sinh thái **2 mạch ESP32-S3 + PC Python Server** giao diện **Obsidian 
 | Cổng | Giao thức | Thành phần | Chức năng |
 |---|---|---|---|
 | `80` | HTTP | N16R8 Companion | Web Portal (`http://n16r8.local/`), kho nhạc ADPCM, TTS, sao lưu/reset SRS |
+| `5000` | TCP (RTSP) | N16R8 Companion | Máy chủ RAOP / AirPlay (`Airplay-S3`) nhận điều khiển từ iPhone/Mac |
+| `6000–6002` | UDP (RTP) | N16R8 Companion | Nhận luồng âm thanh ALAC (Data / Control / Timing) qua AirPlay |
 | `8000` | HTTP | PC Server | Web Dashboard điều khiển & cấu hình (`http://localhost:8000`) |
 | `8888` | TCP | PC Server ↔ SuperMini | Kênh lệnh, danh sách, audio PCM & điều khiển |
 | `8889` | UDP | LAN Discovery | Tự động tìm PC Server (`ESPYT_DISCOVER`) |
 | `8890` | UDP | PC Server → SuperMini | Truyền luồng khung hình video JPEG tốc độ cao |
 | `8895` | UDP | Telemetry / Discovery | PC telemetry → N16R8 & dò thiết bị LilyGO (`LILYFC_DISCOVER`) |
 | `8896` | UDP/TCP | N16R8 / LilyGO | Discovery N16R8 (`ESPYT_COMPANION_DISCOVER`) & Link LilyGO |
+| `8897` | TCP | N16R8 → SuperMini | Cầu nối truyền luồng âm thanh PCM AirPlay từ N16R8 sang SuperMini |
+| `8898` | UDP | N16R8 → SuperMini | Tín hiệu đánh thức tự động mở trình phát AirPlay trên SuperMini |
 | `8899` | TCP | N16R8 ↔ SuperMini | Giao thức **LilyLink** truyền thẻ HSK, bitmap 48×48 & luồng TTS PCM |
 
 ### Cấu trúc dự án
@@ -124,8 +148,9 @@ esp32s3supermini-youtube-player/
 │   │   └── vn_fonts.h              # Font tiếng Việt VLW (14px, 19px, 50px + Pinyin)
 │   └── src/
 │       ├── main.cpp                # WiFiManager + fallback N16R8-Direct, LED RGB, vòng lặp chính
-│       ├── av_player.cpp/.h        # Giải mã JPEG, I2S, FFT 32-band, TikTok swipe & mixer TTS
+│       ├── av_player.cpp/.h        # Giải mã JPEG, I2S, FFT 32-band, TikTok swipe, AirPlay bridge & mixer TTS
 │       ├── buttons.cpp/.h          # Quét 6 nút chống dội, heldMask() & lặp phím
+│       ├── clock_tools.h           # State machine Bấm giờ (999h), Hẹn giờ (999h) & Báo thức
 │       ├── display_ui.cpp/.h       # Toàn bộ giao diện & engine animation 60 FPS
 │       ├── games.cpp/.h            # Game 1–4 (Snake, Tetris, Flappy, 2048)
 │       ├── games_extra.cpp         # Game 5–12 (Breakout, Dino, Shooter, Pong, Sokoban, Caro, Memory, Mines)
@@ -140,7 +165,9 @@ esp32s3supermini-youtube-player/
 │   │   ├── config.h                # Placeholder Wi-Fi, chân TFT 1.54", mDNS & cổng
 │   │   └── vn_fonts.h              # Font tiếng Việt VLW (14px, 19px, 50px)
 │   └── src/
-│       ├── main.cpp                # WiFi + N16R8-Direct AP fallback, mDNS, vòng lặp UDP/TCP
+│       ├── main.cpp                # WiFi + N16R8-Direct AP fallback, mDNS, giữ BOOT 5s mở Portal
+│       ├── airplay_receiver.cpp/.h # Máy chủ RAOP/AirPlay-S3 (RSA/AES, jitter ring, bridge TCP 8897)
+│       ├── alac_decoder.cpp/.h     # Bộ giải mã âm thanh lossless ALAC thuần C++
 │       ├── hsk_engine.cpp/.h       # Bộ máy Anki HSK 1–9, Quiz, Audio Loop & LilyLink TCP 8899
 │       ├── tts_synth.cpp/.h        # Tổng hợp TTS HTTPS + RAM cache + hàng đợi prefetch
 │       ├── https_worker.cpp/.h     # Đồng bộ thời tiết Open-Meteo & tin VNExpress (Core 0)

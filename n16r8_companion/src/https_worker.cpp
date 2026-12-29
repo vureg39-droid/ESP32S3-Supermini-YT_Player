@@ -301,9 +301,7 @@ void HttpsWorker::taskLoop() {
             fetchWeather();
             vTaskDelay(pdMS_TO_TICKS(200));
             if (_busyCheckFn && _busyCheckFn()) {
-                for (int w = 0; w < 20 && _busyCheckFn(); ++w) {
-                    vTaskDelay(pdMS_TO_TICKS(250));
-                }
+                continue;
             }
             fetchNews();
             _lastSyncMs = millis();

@@ -141,10 +141,13 @@ void AVPlayer::beginStream(const StreamMeta& meta) {
     }
     _swipeInProgress = false;
 
+    portENTER_CRITICAL(&_metaMux);
     _meta = meta;
+    portEXIT_CRITICAL(&_metaMux);
     _audioSamplesPlayed = 0;
     _audioStarted = false;
     _audioRebuffering = false;
+    _airplayUnderruns = 0;
     _streamEnded = false;
     _paused = false;
     _actualFps = 0.0f;
@@ -224,13 +227,60 @@ void AVPlayer::setPaused(bool paused) {
     triggerOSD(OSD_TIMEOUT_MS);
 }
 
+void AVPlayer::flushAudio() {
+    if (!_initialized) return;
+    portENTER_CRITICAL(&_aMux);
+    _aHead = 0;
+    _aTail = 0;
+    _aCount = 0;
+    portEXIT_CRITICAL(&_aMux);
+    _audioStarted = false;
+    _audioRebuffering = false;
+    _streamBeginMs = millis();
+    _bassPulse = 0.0f;
+    i2s_zero_dma_buffer(I2S_NUM_0);
+}
+
+void AVPlayer::updateStreamMeta(const char* title, const char* channel) {
+    portENTER_CRITICAL(&_metaMux);
+    if (title && title[0]) {
+        strlcpy(_meta.title, title, sizeof(_meta.title));
+    }
+    if (channel && channel[0]) {
+        strlcpy(_meta.channel, channel, sizeof(_meta.channel));
+    }
+    portEXIT_CRITICAL(&_metaMux);
+}
+
+StreamMeta AVPlayer::getMetaCopy() const {
+    portENTER_CRITICAL(&_metaMux);
+    StreamMeta copy = _meta;
+    portEXIT_CRITICAL(&_metaMux);
+    return copy;
+}
+
 bool AVPlayer::isAudioOutputActive() const {
+    if (_alarmRinging || _shortBeepReq) return true;
     if (_volume == 0) return false;
     if (_ttsCount > 0) return true;
     if (!_playing || _paused || !_audioStarted || _audioRebuffering) {
         return false;
     }
     return (millis() - _lastSoundMs) <= 450;
+}
+
+void AVPlayer::startAlarmRing(uint32_t maxDurationMs) {
+    _alarmStopMs = millis() + maxDurationMs;
+    _alarmRinging = true;
+}
+
+void AVPlayer::stopAlarmRing() {
+    _alarmRinging = false;
+    _shortBeepReq = false;
+}
+
+void AVPlayer::playShortBeep() {
+    _shortBeepReq = true;
 }
 
 void AVPlayer::setVolume(uint8_t vol) {
@@ -501,6 +551,13 @@ void AVPlayer::audioTaskLoop() {
     float bassLp1 = 0.0f;
     float bassLp2 = 0.0f;
     float bassAvg = 0.03f;
+    float apAvgBytes = 28600.0f;
+    uint8_t apSlipDiv = 0;
+    uint32_t apFirstAudioMs = 0;
+    float chimePhase = 0.0f;
+    uint32_t alarmCycleSample = 0;
+    uint32_t shortBeepRem = 0;
+    bool wasAlarmRinging = false;
 
     while (true) {
         bool musicActive = (_playing && !_paused);
@@ -511,9 +568,31 @@ void AVPlayer::audioTaskLoop() {
             bassLp1 = 0.0f;
             bassLp2 = 0.0f;
             _bassPulse = 0.0f;
+            apAvgBytes = 28600.0f;
+            apSlipDiv = 0;
+            apFirstAudioMs = 0;
         } else if (!_audioStarted) {
+            apAvgBytes = 28600.0f;
+            apSlipDiv = 0;
             if (_swipeInProgress) {
                 _bassPulse = 0.0f;
+            } else if (_meta.isAirPlay) {
+                // Wait cleanly for real PCM before timing out so RTSP->RTP startup gap never causes a false underrun
+                if (_aCount > 0 && apFirstAudioMs == 0) {
+                    apFirstAudioMs = millis();
+                } else if (_aCount == 0) {
+                    apFirstAudioMs = 0;
+                }
+                constexpr uint32_t AP_PREBUF_BYTES = 26460U; // 600 ms @ 22050Hz 16-bit mono
+                bool timedOut = (apFirstAudioMs != 0 && _aCount >= 4096U && (millis() - apFirstAudioMs) > 1500UL);
+                if (_aCount >= AP_PREBUF_BYTES || timedOut) {
+                    _audioStarted = true;
+                    _audioRebuffering = false;
+                    needFadeIn = true;
+                    musicReady = (_aCount >= MONO_BYTES);
+                } else {
+                    _bassPulse = 0.0f;
+                }
             } else {
                 uint32_t prebufTarget = _meta.isTikTok ? 6144U : PREBUF_BYTES;
                 uint32_t prebufTimeoutMs = _meta.isTikTok ? 420UL : 850UL;
@@ -527,7 +606,7 @@ void AVPlayer::audioTaskLoop() {
                 }
             }
         } else if (_audioRebuffering) {
-            uint32_t rebufTarget = _meta.isTikTok ? 4096U : REBUF_BYTES;
+            uint32_t rebufTarget = _meta.isTikTok ? 4096U : (_meta.isAirPlay ? 24255U : REBUF_BYTES);
             if (_aCount >= rebufTarget) {
                 _audioRebuffering = false;
                 needFadeIn = true;
@@ -538,6 +617,7 @@ void AVPlayer::audioTaskLoop() {
         } else if (_aCount < MONO_BYTES) {
             // Buffer depleted: pause cleanly and rebuffer instead of 43Hz stuttering
             _audioRebuffering = true;
+            if (_meta.isAirPlay) _airplayUnderruns++;
             needFadeIn = true;
             _bassPulse = 0.0f;
         } else {
@@ -562,7 +642,71 @@ void AVPlayer::audioTaskLoop() {
         }
         uint32_t ttsSamples = ttsGot / 2;
 
-        if (!musicReady && ttsSamples == 0) {
+        if (_alarmRinging && (int32_t)(millis() - _alarmStopMs) >= 0) {
+            _alarmRinging = false;
+        }
+        if (_shortBeepReq) {
+            _shortBeepReq = false;
+            shortBeepRem = (AUDIO_SAMPLE_RATE * 180U) / 1000U;
+            chimePhase = 0.0f;
+        }
+        if (_alarmRinging && !wasAlarmRinging) {
+            alarmCycleSample = 0;
+            chimePhase = 0.0f;
+        }
+        wasAlarmRinging = _alarmRinging;
+
+        bool chimeActive = (_alarmRinging || shortBeepRem > 0);
+        uint8_t effChimeVol = _volume;
+        if (effChimeVol < 55) effChimeVol = 55;
+        if (effChimeVol > 80) effChimeVol = 80;
+        float chimeNorm = (float)effChimeVol / 100.0f;
+        int32_t chimeGainQ15 = (int32_t)(chimeNorm * (0.20f + 0.80f * chimeNorm) * 24000.0f);
+
+        auto nextChimeSample = [&]() -> int32_t {
+            constexpr float kTwoPi = 6.2831853f;
+            float freq = 0.0f;
+            float env = 0.0f;
+            if (shortBeepRem > 0) {
+                uint32_t tot = (AUDIO_SAMPLE_RATE * 180U) / 1000U;
+                uint32_t pos = tot - shortBeepRem;
+                freq = 1046.5f;
+                if (pos < 180U) env = (float)pos / 180.0f;
+                else if (shortBeepRem < 600U) env = (float)shortBeepRem / 600.0f;
+                else env = 1.0f;
+                shortBeepRem--;
+            } else if (_alarmRinging) {
+                // Pleasant 1.0s 3-note rising chime (A5 -> C#6 -> E6 -> pause)
+                uint32_t pos = alarmCycleSample % AUDIO_SAMPLE_RATE;
+                alarmCycleSample++;
+                if (pos < 3087U) { // 0..140ms
+                    freq = 880.0f;
+                    uint32_t rem = 3087U - pos;
+                    env = (pos < 180U) ? ((float)pos / 180.0f) : ((rem < 450U) ? ((float)rem / 450.0f) : 1.0f);
+                } else if (pos < 6174U) { // 140..280ms
+                    uint32_t np = pos - 3087U;
+                    uint32_t rem = 3087U - np;
+                    freq = 1108.73f;
+                    env = (np < 180U) ? ((float)np / 180.0f) : ((rem < 450U) ? ((float)rem / 450.0f) : 1.0f);
+                } else if (pos < 11025U) { // 280..500ms
+                    uint32_t np = pos - 6174U;
+                    uint32_t rem = 4851U - np;
+                    freq = 1318.51f;
+                    env = (np < 180U) ? ((float)np / 180.0f) : ((rem < 1200U) ? ((float)rem / 1200.0f) : 1.0f);
+                } else {
+                    chimePhase = 0.0f;
+                    return 0;
+                }
+            } else {
+                return 0;
+            }
+            chimePhase += (kTwoPi * freq) / (float)AUDIO_SAMPLE_RATE;
+            if (chimePhase >= kTwoPi) chimePhase -= kTwoPi;
+            float s = (sinf(chimePhase) * 0.85f + sinf(chimePhase * 2.0f) * 0.15f) * env * 12500.0f;
+            return (int32_t)s;
+        };
+
+        if (!musicReady && ttsSamples == 0 && !chimeActive) {
             duckQ15 = 32768;
             memset(stereoBuf, 0, sizeof(stereoBuf));
             size_t written = 0;
@@ -571,7 +715,7 @@ void AVPlayer::audioTaskLoop() {
         }
 
         if (!musicReady) {
-            // Pure Chinese TTS pronunciation (music is idle, paused, or rebuffering)
+            // Pure Chinese TTS pronunciation and/or Alarm Chime (music is idle, paused, or rebuffering)
             int32_t targetGain = _volQ15;
             for (uint32_t i = 0; i < CHUNK_SAMPLES; ++i) {
                 if (curGain != targetGain) {
@@ -583,27 +727,70 @@ void AVPlayer::audioTaskLoop() {
                 int32_t s = 0;
                 if (i < ttsSamples) {
                     s = ((int32_t)ttsBuf[i] * curGain) >> 15;
-                    if (s > 32767) s = 32767;
-                    else if (s < -32768) s = -32768;
                 }
+                if (chimeActive) {
+                    int32_t cs = (nextChimeSample() * chimeGainQ15) >> 15;
+                    s += cs;
+                }
+                if (s > 32767) s = 32767;
+                else if (s < -32768) s = -32768;
                 stereoBuf[2 * i]     = (int16_t)s;
                 stereoBuf[2 * i + 1] = (int16_t)s;
             }
-            if (ttsSamples > 0) _lastSoundMs = millis();
+            if (ttsSamples > 0 || chimeActive) _lastSoundMs = millis();
             size_t written = 0;
             i2s_write(I2S_NUM_0, stereoBuf, sizeof(stereoBuf), &written, portMAX_DELAY);
             continue;
         }
 
-        uint32_t got = popAudioPCM((uint8_t*)monoBuf, MONO_BYTES);
-        uint32_t samplesRead = got / 2;
+        uint32_t got = 0;
+        uint32_t samplesRead = 0;
+        if (_meta.isAirPlay && ttsSamples == 0) {
+            apAvgBytes = apAvgBytes * 0.96f + (float)_aCount * 0.04f;
+            apSlipDiv++;
+            uint8_t period = 0;
+            bool needStretch = false;
+            if (apAvgBytes < 23000.0f && _aCount >= MONO_BYTES) {
+                needStretch = true;
+                period = (apAvgBytes < 16000.0f) ? 1 : 4;
+            } else if (apAvgBytes > 44000.0f) {
+                needStretch = false;
+                period = (apAvgBytes > 75000.0f) ? 1 : 4;
+            }
+
+            if (period > 0 && needStretch && (apSlipDiv % period) == 0) {
+                // Click-free midpoint interpolation (+0.049% to +0.195%) when buffer dips below 450 ms
+                got = popAudioPCM((uint8_t*)monoBuf, MONO_BYTES - 2U);
+                samplesRead = got / 2U;
+                if (samplesRead == CHUNK_SAMPLES - 1U) {
+                    int16_t mid = (int16_t)(((int32_t)monoBuf[255] + (int32_t)monoBuf[256]) >> 1);
+                    memmove(&monoBuf[257], &monoBuf[256], (CHUNK_SAMPLES - 257U) * sizeof(int16_t));
+                    monoBuf[256] = mid;
+                    samplesRead = CHUNK_SAMPLES;
+                }
+            } else {
+                got = popAudioPCM((uint8_t*)monoBuf, MONO_BYTES);
+                samplesRead = got / 2U;
+                if (period > 0 && !needStretch && (apSlipDiv % period) == 0 && samplesRead == CHUNK_SAMPLES) {
+                    // Click-free catch-up (-0.049% to -0.195%) when buffer climbs above 950 ms
+                    int16_t extra = 0;
+                    if (popAudioPCM((uint8_t*)&extra, sizeof(extra)) == sizeof(extra)) {
+                        monoBuf[CHUNK_SAMPLES - 1U] = (int16_t)(((int32_t)monoBuf[CHUNK_SAMPLES - 1U] + (int32_t)extra) >> 1);
+                    }
+                }
+            }
+        } else {
+            got = popAudioPCM((uint8_t*)monoBuf, MONO_BYTES);
+            samplesRead = got / 2U;
+        }
         int32_t targetGain = _volQ15;
-        int32_t targetDuck = (ttsSamples > 0 || _ttsCount > 0) ? 8192 : 32768;
+        int32_t targetDuck = chimeActive ? 6144 : ((ttsSamples > 0 || _ttsCount > 0) ? 8192 : 32768);
         if (needFadeIn) curGain = targetGain;
 
         int32_t peakAbs = 0;
         float bassSumSq = 0.0f;
         uint32_t mixSamples = (samplesRead > ttsSamples) ? samplesRead : ttsSamples;
+        if (chimeActive && CHUNK_SAMPLES > mixSamples) mixSamples = CHUNK_SAMPLES;
         for (uint32_t i = 0; i < mixSamples; ++i) {
             int32_t m = 0;
             if (i < samplesRead) {
@@ -643,12 +830,15 @@ void AVPlayer::audioTaskLoop() {
                 gain = (curGain * (int32_t)i) >> 6;
             }
             int32_t s = (mixed * gain) >> 15;
+            if (chimeActive) {
+                s += (nextChimeSample() * chimeGainQ15) >> 15;
+            }
             if (s > 32767) s = 32767;
             else if (s < -32768) s = -32768;
             stereoBuf[2 * i]     = (int16_t)s;
             stereoBuf[2 * i + 1] = (int16_t)s;
         }
-        if (peakAbs > 90 || ttsSamples > 0) {
+        if (peakAbs > 90 || ttsSamples > 0 || chimeActive) {
             _lastSoundMs = millis();
         }
         // Adaptive bass transient / beat detector (only triggers on real bass hits)

@@ -7,6 +7,7 @@
 #include "wifi_client.h"
 #include "lily_client.h"
 #include "games.h"
+#include "clock_tools.h"
 
 enum class Screen : uint8_t {
     BOOT = 0,
@@ -162,6 +163,7 @@ public:
     }
     bool isNightHourActive() const;
     bool isPanelSleeping() const { return _panelSleeping; }
+    void initAlarmSettings(bool on, uint8_t h, uint8_t m);
     void showToast(const String& msg, uint32_t durationMs = 1500);
 
     void showKeyboard();
@@ -185,6 +187,7 @@ public:
     void showLilyView();
     void showLoading(const String& message, Screen returnScreen);
     void showPlayer();
+    void refreshMusicPlayerMeta();
     void returnFromPlayer();
     void returnFromLoading();
     void redrawCurrentScreen();
@@ -296,16 +299,24 @@ private:
     // Home 2-page 3x2 Grid state (0..11)
     uint8_t  _homeSel = 0;
     uint8_t  _homePage = 0;
-    uint32_t _lastActivityMs = 0;
+    volatile uint32_t _lastActivityMs = 0;
     uint32_t _lastHeaderMin = 0xFFFFFFFFUL;
     int8_t   _lastHeaderBars = -1;
     bool     _lastHeaderMusic = false;
+    bool     _lastHeaderAirPlay = false;
+    bool     _lastHeaderTimer = false;
     uint32_t _lastHeaderCheckMs = 0;
     uint32_t _lastAnimMs = 0;
     uint8_t  _bootAnimStep = 0;
 
-    // Clock & Weather 4-page state (0=Clock+Lunar+Weather, 1=5-Day Forecast, 2=Calendar, 3=PC Monitor)
-    static constexpr uint8_t CLOCK_PAGES = 4;
+    // Clock & Weather 7-page state (0=Clock+Lunar+Weather, 1=5-Day Forecast, 2=Calendar, 3=PC Monitor, 4=Stopwatch, 5=Timer, 6=Alarm)
+    static constexpr uint8_t CLOCK_PAGES = 7;
+    ClockTools  _clockTools;
+    uint32_t    _lastSwDrawMs = 0;
+    uint64_t    _lastTmDispSec = 0xFFFFFFFFFFFFFFFFULL;
+    uint32_t    _lastAlarmBlinkMs = 0;
+    bool        _alarmBlinkOn = false;
+    int         _lastAlarmWallMin = -1;
     WeatherInfo _weather;
     PcStats     _pcStats;
     static constexpr int PC_HIST_N = 48;
@@ -331,7 +342,7 @@ private:
     uint8_t  _lastMusicVol = 255;
     float    _musicDispVol = -1.0f;
     uint32_t _lastVolAnimMs = 0;
-    uint32_t _musicVolActiveUntilMs = 0;
+    volatile uint32_t _musicVolActiveUntilMs = 0;
     bool     _musicVolWasActive = false;
     bool     _lastMusicPaused = false;
     bool     _musicStaticDrawn = false;
@@ -489,7 +500,9 @@ private:
 
     void drawHomeGrid(int onlyIdx = -1);
 
-    // 4-page Clock, Weather, Calendar & PC Monitor
+    // 7-page Clock, Weather, Calendar, PC Monitor, Stopwatch, Timer & Alarm
+    void wakePanelIfSleeping();
+    void saveAlarmNvs();
     void drawClockPage();
     void drawClockMainPage();
     void drawClockTimeOnly(bool forceDate);
@@ -497,6 +510,12 @@ private:
     void drawCalendarPage();
     void drawPcMonitorPage(bool fullClear = true);
     void drawPcRing(int cx, int cy, int r, float pct, const char* label, const char* sub);
+    void drawStopwatchPage();
+    void drawStopwatchDigitsOnly();
+    void drawTimerPage();
+    void drawTimerDigitsOnly();
+    void drawAlarmPage();
+    void drawAlarmOverlay();
     void drawPageDots(uint8_t activePage);
     void drawWeatherIcon(int cx, int cy, int wmoCode, bool isDay);
 

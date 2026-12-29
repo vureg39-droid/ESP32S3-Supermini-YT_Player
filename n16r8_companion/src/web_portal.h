@@ -6,18 +6,20 @@
 #include "https_worker.h"
 #include "oled_dashboard.h"
 #include "hsk_engine.h"
+#include "airplay_receiver.h"
 
 class WebPortal {
 public:
-    void begin(CompanionStore* store, HttpsWorker* https, OledDashboard* oled, HskEngine* hsk, void (*onWifiReset)() = nullptr);
+    void begin(CompanionStore* store, HttpsWorker* https, OledDashboard* oled, HskEngine* hsk, AirPlayReceiver* airplay = nullptr, void (*onWifiReset)() = nullptr);
     void handleClient();
 
 private:
     WebServer _srv{80};
     CompanionStore* _store = nullptr;
     HttpsWorker*    _https = nullptr;
-    OledDashboard*  _oled  = nullptr;
-    HskEngine*      _hsk   = nullptr;
+    OledDashboard*   _oled    = nullptr;
+    HskEngine*       _hsk     = nullptr;
+    AirPlayReceiver* _airplay = nullptr;
     void (*_onWifiReset)() = nullptr;
 
     static constexpr size_t UP_BUF_SZ = 16384;
@@ -33,6 +35,7 @@ private:
 
     void handleRoot();
     void handleStatus();
+    void handleAirPlayDebug();
     void handleOledSet();
     void handleWeatherGet();
     void handleWeatherCity();

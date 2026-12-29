@@ -7,6 +7,7 @@
 #include "https_worker.h"
 
 class HskEngine;
+class AirPlayReceiver;
 struct N16TftImpl;
 
 struct PcLiveTelemetry {
@@ -30,7 +31,7 @@ struct PcLiveTelemetry {
 
 class OledDashboard {
 public:
-    bool begin(CompanionStore* store, HttpsWorker* https, HskEngine* hsk = nullptr);
+    bool begin(CompanionStore* store, HttpsWorker* https, HskEngine* hsk = nullptr, AirPlayReceiver* airplay = nullptr);
     void updateTelemetry(const String& json);
     void markPcAlive(const String& pcIp);
     void tick(uint32_t nowMs);
@@ -38,6 +39,8 @@ public:
     void setPage(int page, bool autoCycle);
     void cycleButtonPage();
     void showPortalBanner();
+    void showBootHoldProgress(uint32_t heldMs, uint32_t targetMs);
+    void clearBootHoldProgress();
     void setBacklight(uint8_t level);
     void wakeDisplay();
     void startPomodoro(int workMin = 25, int breakMin = 5);
@@ -59,6 +62,7 @@ private:
     CompanionStore*    _store = nullptr;
     HttpsWorker*       _https = nullptr;
     HskEngine*         _hsk   = nullptr;
+    AirPlayReceiver*   _airplay = nullptr;
     N16TftImpl*        _tftImpl = nullptr;
     Adafruit_NeoPixel* _led = nullptr;
     SemaphoreHandle_t  _mtx = nullptr;
@@ -85,6 +89,10 @@ private:
     uint32_t _pomoBreakSec = 5UL * 60UL;
     uint32_t _pomoEndMs = 0;
     uint32_t _pomoCycles = 0;
+
+    bool     _bootHoldActive = false;
+    uint32_t _bootHoldMs = 0;
+    uint32_t _bootHoldTargetMs = 5000UL;
 
     void drawCurrentPage(uint32_t nowMs);
     void updateLedAndBacklight(uint32_t nowMs);

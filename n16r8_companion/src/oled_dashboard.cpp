@@ -1,5 +1,6 @@
 #include "oled_dashboard.h"
 #include "hsk_engine.h"
+#include "airplay_receiver.h"
 #include "config.h"
 #include "vn_fonts.h"
 #include <LovyanGFX.hpp>
@@ -307,10 +308,11 @@ String OledDashboard::asciiFold(const String& in) {
     return out;
 }
 
-bool OledDashboard::begin(CompanionStore* store, HttpsWorker* https, HskEngine* hsk) {
-    _store = store;
-    _https = https;
-    _hsk   = hsk;
+bool OledDashboard::begin(CompanionStore* store, HttpsWorker* https, HskEngine* hsk, AirPlayReceiver* airplay) {
+    _store   = store;
+    _https   = https;
+    _hsk     = hsk;
+    _airplay = airplay;
     if (!_mtx) _mtx = xSemaphoreCreateMutex();
 
     if (!s_fontsLoaded) {
@@ -491,6 +493,21 @@ String OledDashboard::pomodoroJson() const {
     return out;
 }
 
+void OledDashboard::showBootHoldProgress(uint32_t heldMs, uint32_t targetMs) {
+    _bootHoldActive = true;
+    _bootHoldMs = heldMs;
+    _bootHoldTargetMs = targetMs;
+    _lastDrawMs = 0;
+    wakeDisplay();
+}
+
+void OledDashboard::clearBootHoldProgress() {
+    if (_bootHoldActive) {
+        _bootHoldActive = false;
+        _lastDrawMs = 0;
+    }
+}
+
 void OledDashboard::showPortalBanner() {
     wakeDisplay();
     setBacklight(BL_ACTIVE);
@@ -546,7 +563,9 @@ void OledDashboard::updateLedAndBacklight(uint32_t nowMs) {
 
     PcLiveTelemetry t = getTelemetryCopy();
     bool pcPlaying = ((nowMs - t.lastRxMs) < 8000UL) && t.playing && !t.paused;
-    bool keepAwake = pcPlaying || _pomoActive;
+    bool apConn    = (_airplay && (_airplay->isClientConnected() || _airplay->isActive()));
+    bool apActive  = (_airplay && _airplay->isActive());
+    bool keepAwake = pcPlaying || _pomoActive || apActive || _bootHoldActive;
     if (keepAwake) {
         _lastActivityMs = nowMs;
     }
@@ -577,6 +596,8 @@ void OledDashboard::updateLedAndBacklight(uint32_t nowMs) {
         col = 0;
     } else if (WiFi.status() != WL_CONNECTED && WiFi.getMode() != WIFI_AP && WiFi.getMode() != WIFI_AP_STA) {
         col = _led->Color(0, 60, 230);
+    } else if (apConn) {
+        col = (_airplay && _airplay->isBridgeLinked()) ? _led->Color(0, 185, 220) : _led->Color(160, 40, 210);
     } else if (isPcOnline()) {
         col = t.playing ? _led->Color(0, 170, 200) : _led->Color(0, 160, 50);
     } else if (s3Linked) {
@@ -601,24 +622,95 @@ void OledDashboard::drawCurrentPage(uint32_t nowMs) {
 
     s->fillScreen(C_BG);
 
+    if (_bootHoldActive) {
+        s->fillScreen(C_BG);
+        s->fillSmoothRoundRect(16, 44, 208, 152, 14, C_CARD);
+        s->drawRoundRect(16, 44, 208, 152, 14, C_CYAN);
+        s->setFont(fontLarge());
+        s->setTextDatum(MC_DATUM);
+        s->setTextColor(C_CYAN, C_CARD);
+        s->drawString("Đổi mạng Wi-Fi", 120, 74);
+
+        uint32_t remMs = (_bootHoldTargetMs > _bootHoldMs) ? (_bootHoldTargetMs - _bootHoldMs) : 0;
+        uint32_t remSec = (remMs + 999UL) / 1000UL;
+        char cbuf[32];
+        snprintf(cbuf, sizeof(cbuf), "Giữ BOOT thêm %lus...", (unsigned long)remSec);
+        s->setFont(fontSmall());
+        s->setTextColor(C_AMBER, C_CARD);
+        s->drawString(cbuf, 120, 108);
+
+        float pct = (_bootHoldTargetMs > 0) ? ((float)_bootHoldMs * 100.0f / (float)_bootHoldTargetMs) : 100.0f;
+        drawSlimBar(s, 28, 134, 184, 10, pct, C_CYAN);
+
+        s->setTextColor(C_SUB, C_CARD);
+        s->drawString("Thả ra để hủy", 120, 168);
+        s->pushSprite(0, 0);
+        return;
+    }
+
     // 1. Minimalist Top Bar (y = 0..28)
     static const char* kPageTitles[5] = {
         "Trang chủ", "Giám sát PC", "Thời tiết & Tin", "Hệ thống", "HSK & Tập trung"
     };
-    const char* title = (_page == 4 && _pomoActive) ? "Pomodoro" : kPageTitles[_page];
+    bool apConn = (_airplay && (_airplay->isClientConnected() || _airplay->isActive()));
+    bool apOn   = (_airplay && _airplay->isActive());
+    bool apLinked = (_airplay && _airplay->isBridgeLinked());
+    bool s3Active = (pcOn && t.espOnline) || (_hsk && _hsk->isClientConnected()) || apLinked;
+
+    const char* rawTitle = apOn ? "AirPlay" : ((_page == 4 && _pomoActive) ? "Pomodoro" : kPageTitles[_page]);
     s->setFont(fontSmall());
     s->setTextDatum(ML_DATUM);
-    s->setTextColor(C_TEXT, C_BG);
-    s->drawString(title, 12, 14);
+    s->setTextColor(apOn ? C_CYAN : C_TEXT, C_BG);
+    s->drawString(truncateUtf8(s, String(rawTitle), apConn ? 92 : 128), 12, 14);
 
-    bool s3Active = (pcOn && t.espOnline) || (_hsk && _hsk->isClientConnected());
-    drawStatusDotLabel(s, 148, 14, pcOn ? C_GREEN : C_DIM, "PC", pcOn ? C_SUB : C_DIM);
-    drawStatusDotLabel(s, 192, 14, s3Active ? C_CYAN : C_AMBER, "S3", s3Active ? C_SUB : C_DIM);
+    if (apConn) {
+        drawStatusDotLabel(s, 112, 14, apLinked ? C_CYAN : C_GREEN, "AP", C_TEXT);
+        drawStatusDotLabel(s, 154, 14, pcOn ? C_GREEN : C_DIM, "PC", pcOn ? C_SUB : C_DIM);
+        drawStatusDotLabel(s, 194, 14, s3Active ? C_CYAN : C_AMBER, "S3", s3Active ? C_SUB : C_DIM);
+    } else {
+        drawStatusDotLabel(s, 148, 14, pcOn ? C_GREEN : C_DIM, "PC", pcOn ? C_SUB : C_DIM);
+        drawStatusDotLabel(s, 192, 14, s3Active ? C_CYAN : C_AMBER, "S3", s3Active ? C_SUB : C_DIM);
+    }
     s->drawFastHLine(12, 28, 216, C_BORDER);
 
     // 2. Main Body (y = 36..218)
-    if (_page == 0) {
-        if (pcOn && t.playing && t.title.length() > 0) {
+    if (_page == 0 || apOn) {
+        if (apOn) {
+            String apTitle = _airplay->getTitle();
+            String apArtist = _airplay->getArtist();
+            uint8_t apVol = _airplay->getVolume();
+
+            s->fillSmoothRoundRect(12, 36, 216, 178, 12, C_CARD);
+            s->drawRoundRect(12, 36, 216, 178, 12, C_CYAN);
+
+            s->fillCircle(26, 54, 4, apLinked ? C_CYAN : C_AMBER);
+            s->setFont(fontSmall());
+            s->setTextDatum(ML_DATUM);
+            s->setTextColor(C_CYAN, C_CARD);
+            s->drawString("AirPlay · Airplay-S3", 36, 54);
+
+            s->setTextDatum(MR_DATUM);
+            s->setTextColor(apLinked ? C_GREEN : C_AMBER, C_CARD);
+            s->drawString(apLinked ? "S3 OK" : "Đợi S3", 216, 54);
+
+            drawWrappedUtf8(s, apTitle.length() ? apTitle : String("AirPlay Audio"), 22, 74, 196, 19, 2, C_TEXT, C_CARD);
+
+            s->setFont(fontSmall());
+            s->setTextDatum(TL_DATUM);
+            s->setTextColor(C_SUB, C_CARD);
+            s->drawString(truncateUtf8(s, apArtist.length() ? apArtist : String("iPhone"), 196), 22, 118);
+
+            drawSlimBar(s, 22, 146, 196, 8, (float)apVol, C_CYAN);
+
+            char vb[36];
+            snprintf(vb, sizeof(vb), "Âm lượng: %u%% · Gói: %lu", (unsigned)apVol, (unsigned long)_airplay->getRxPkts());
+            s->setTextDatum(MC_DATUM);
+            s->setTextColor(C_TEXT, C_CARD);
+            s->drawString(truncateUtf8(s, vb, 200), 120, 172);
+
+            s->setTextColor(C_DIM, C_CARD);
+            s->drawString(truncateUtf8(s, "44.1k ALAC -> 22kHz S3", 200), 120, 196);
+        } else if (pcOn && t.playing && t.title.length() > 0) {
             s->fillSmoothRoundRect(12, 36, 216, 178, 12, C_CARD);
             s->drawRoundRect(12, 36, 216, 178, 12, C_BORDER);
 
@@ -1016,7 +1108,8 @@ void OledDashboard::tick(uint32_t nowMs) {
         _page = (_page + 1) % 5;
         _scrollOffset = 0;
     }
-    if (nowMs - _lastDrawMs >= 500UL) {
+    uint32_t drawIntv = (_airplay && _airplay->isActive() && !_bootHoldActive) ? 1000UL : 500UL;
+    if (nowMs - _lastDrawMs >= drawIntv) {
         _scrollOffset++;
         drawCurrentPage(nowMs);
         _lastDrawMs = millis();

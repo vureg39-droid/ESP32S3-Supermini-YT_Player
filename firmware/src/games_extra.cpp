@@ -117,7 +117,7 @@ void MiniGames::breakoutTick(uint32_t now) {
     stepFx(bk.fx, 16, dt, 180.0f);
 
     // Powerup expiry
-    if (bk.wideUntilMs != 0 && now >= bk.wideUntilMs) {
+    if (bk.wideUntilMs != 0 && (int32_t)(now - bk.wideUntilMs) >= 0) {
         bk.wideUntilMs = 0;
         bk.padW = 58.0f;
         if (bk.padX + bk.padW > TFT_WIDTH - 4) bk.padX = TFT_WIDTH - 4 - bk.padW;
@@ -744,8 +744,8 @@ void MiniGames::shooterTick(uint32_t now) {
     float dt = min(0.04f, (now - sp.lastMs) / 1000.0f);
     sp.lastMs = now;
 
-    if (sp.dblUntilMs && now >= sp.dblUntilMs) sp.dblUntilMs = 0;
-    if (sp.shieldUntilMs && now >= sp.shieldUntilMs) sp.shieldUntilMs = 0;
+    if (sp.dblUntilMs && (int32_t)(now - sp.dblUntilMs) >= 0) sp.dblUntilMs = 0;
+    if (sp.shieldUntilMs && (int32_t)(now - sp.shieldUntilMs) >= 0) sp.shieldUntilMs = 0;
 
     // Real-time continuous ship velocity from debounced heldMask()
     uint8_t held = Buttons::heldMask();
@@ -988,7 +988,7 @@ void MiniGames::shooterDraw() {
         _g->drawRect(1, 28, TFT_WIDTH - 2, TFT_HEIGHT - 29, G_ACC);
     }
 
-    if (sp.bannerUntilMs && now < sp.bannerUntilMs && !_paused && !_gameOver) {
+    if (sp.bannerUntilMs && (int32_t)(now - sp.bannerUntilMs) < 0 && !_paused && !_gameOver) {
         _g->setTextDatum(MC_DATUM);
         _g->setTextColor(G_GOLD, G_BG);
         _g->drawString(wbuf, TFT_WIDTH / 2, 134);
@@ -1202,7 +1202,7 @@ void MiniGames::pongDraw() {
         _g->fillCircle((int)roundf(pg.trailX[idx]), (int)roundf(pg.trailY[idx]), max(1, (i + 1) / 2), tc);
     }
     int bx = (int)roundf(pg.bx), by = (int)roundf(pg.by);
-    if (pg.serving && pg.serveUntilMs > now) {
+    if (pg.serving && (int32_t)(pg.serveUntilMs - now) > 0) {
         int sr = 7 + (int)((pg.serveUntilMs - now) * 16UL / 620UL);
         _g->drawCircle(bx, by, sr, G_CYAN);
     }
@@ -1630,7 +1630,7 @@ void MiniGames::caroInput(BtnEvent ev, bool isRepeat) {
 
 void MiniGames::caroTick(uint32_t now) {
     auto& cr = _ex.cr;
-    if (cr.aiPending && now >= cr.aiAtMs) {
+    if (cr.aiPending && (int32_t)(now - cr.aiAtMs) >= 0) {
         cr.aiPending = false;
 
         int bestR = -1, bestC = -1, bestVal = -1;
@@ -1883,7 +1883,7 @@ void MiniGames::memoryInput(BtnEvent ev, bool isRepeat) {
 
 void MiniGames::memoryTick(uint32_t now) {
     auto& mm = _ex.mm;
-    if (mm.waitingFlip && now >= mm.flipUntilMs) {
+    if (mm.waitingFlip && (int32_t)(now - mm.flipUntilMs) >= 0) {
         mm.waitingFlip = false;
         mm.state[mm.firstIdx] = 0;
         mm.state[mm.secondIdx] = 0;
