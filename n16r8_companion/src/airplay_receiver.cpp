@@ -195,6 +195,7 @@ bool AirPlayReceiver::begin() {
     _pcmRing      = (uint8_t*)heap_caps_malloc(PCM_RING_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     _rtpSlots     = (RtpSlot*)heap_caps_malloc(sizeof(RtpSlot) * RTP_REORDER_SLOTS, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     _decStereo    = (int16_t*)heap_caps_malloc(AlacDecoder::MAX_SAMPLES * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    _decMono44    = (int16_t*)heap_caps_malloc((AlacDecoder::MAX_SAMPLES + 16) * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     _decMono      = (int16_t*)heap_caps_malloc((AlacDecoder::MAX_SAMPLES / 2 + 16) * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     _lastGoodMono = (int16_t*)heap_caps_malloc(256 * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     _rtspRxBuf    = (uint8_t*)heap_caps_malloc(16384, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -205,7 +206,7 @@ bool AirPlayReceiver::begin() {
     _txFrameBuf   = (uint8_t*)malloc(sizeof(ApBridgeHdr) + BRIDGE_PCM_CHUNK);
     _ctrlQueue    = (CtrlTxItem*)calloc(CTRL_TX_QUEUE_CAP, sizeof(CtrlTxItem));
 
-    if (!_pcmRing || !_rtpSlots || !_decStereo || !_decMono || !_lastGoodMono || !_rtspRxBuf ||
+    if (!_pcmRing || !_rtpSlots || !_decStereo || !_decMono44 || !_decMono || !_lastGoodMono || !_rtspRxBuf ||
         !_probeRxBuf || !_decBuf || !_rtpStageBuf || !_udpRxBuf || !_txFrameBuf || !_ctrlQueue) {
         Serial.println("[AIRPLAY] Buffer allocation failed");
         return false;
@@ -377,6 +378,7 @@ void AirPlayReceiver::resetAudioBuffers() {
     _hasExpectedSeq = false;
     _expectedSeq = 0;
     _lastGoodLen = 0;
+    memset(_dsHist, 0, sizeof(_dsHist));
     if (_rtpSlots) {
         for (int i = 0; i < RTP_REORDER_SLOTS; ++i) {
             _rtpSlots[i].valid = false;
@@ -1376,14 +1378,30 @@ void AirPlayReceiver::decodeRtpAndPushPcm(const uint8_t* pkt, size_t len) {
         : _alac.decodeFrame(plain, payLen, _decStereo, AlacDecoder::MAX_SAMPLES);
     if (stereoFrames <= 1) return;
 
-    // 2-tap anti-aliasing box filter: 44.1 kHz Stereo -> 22.05 kHz Mono
+    // Continuous 15-tap Hamming-windowed sinc FIR anti-aliasing downsampler (44.1 kHz Stereo -> 22.05 kHz Mono)
+    if (!_decMono44 || stereoFrames > AlacDecoder::MAX_SAMPLES) return;
+    memcpy(_decMono44, _dsHist, 14 * sizeof(int16_t));
+    for (int k = 0; k < stereoFrames; ++k) {
+        _decMono44[14 + k] = (int16_t)(((int32_t)_decStereo[k * 2] + (int32_t)_decStereo[k * 2 + 1]) >> 1);
+    }
     int monoFrames = stereoFrames / 2;
     for (int i = 0; i < monoFrames; ++i) {
-        int base = i * 4;
-        int32_t sum = (int32_t)_decStereo[base] + (int32_t)_decStereo[base + 1] +
-                      (int32_t)_decStereo[base + 2] + (int32_t)_decStereo[base + 3] + 2;
-        _decMono[i] = (int16_t)(sum >> 2);
+        const int16_t* p = &_decMono44[7 + i * 2];
+        int32_t acc = (int32_t)(29)    * ((int32_t)p[-7] + (int32_t)p[7]) +
+                      (int32_t)(218)   * ((int32_t)p[-6] + (int32_t)p[6]) +
+                      (int32_t)(141)   * ((int32_t)p[-5] + (int32_t)p[5]) +
+                      (int32_t)(-982)  * ((int32_t)p[-4] + (int32_t)p[4]) +
+                      (int32_t)(-1585) * ((int32_t)p[-3] + (int32_t)p[3]) +
+                      (int32_t)(2138)  * ((int32_t)p[-2] + (int32_t)p[2]) +
+                      (int32_t)(9602)  * ((int32_t)p[-1] + (int32_t)p[1]) +
+                      (int32_t)(13646) * (int32_t)p[0] + 16384;
+        int32_t s = acc >> 15;
+        if (s > 32767) s = 32767;
+        else if (s < -32768) s = -32768;
+        _decMono[i] = (int16_t)s;
     }
+    int totalValid = 14 + monoFrames * 2;
+    memcpy(_dsHist, _decMono44 + (totalValid - 14), 14 * sizeof(int16_t));
     if (_lastGoodMono && monoFrames > 0 && monoFrames <= 256) {
         memcpy(_lastGoodMono, _decMono, (size_t)monoFrames * sizeof(int16_t));
         _lastGoodLen = monoFrames;

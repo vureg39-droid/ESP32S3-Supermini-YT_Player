@@ -41,6 +41,7 @@ public:
     void showPortalBanner();
     void showBootHoldProgress(uint32_t heldMs, uint32_t targetMs);
     void clearBootHoldProgress();
+    void showBootReleaseBanner();
     void setBacklight(uint8_t level);
     void wakeDisplay();
     void startPomodoro(int workMin = 25, int breakMin = 5);

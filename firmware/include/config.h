@@ -58,10 +58,14 @@
 #define BTN_RIGHT_PIN       7
 #define BTN_OK_PIN          13
 #define BTN_BACK_PIN        44      // GPIO44 (RX pad on edge header)
+#define BTN_BOOT_PIN        0       // Onboard BOOT button (Active LOW, 5s hold -> Wi-Fi AP)
 
-#define BTN_DEBOUNCE_MS     18
+#define BTN_DEBOUNCE_MS     24
+#define BTN_PRESS_STABLE_MS   24    // Must remain continuously LOW for 24ms (kills EMI glitches)
+#define BTN_RELEASE_STABLE_MS 24    // Must remain continuously HIGH for 24ms
 #define BTN_REPEAT_DELAY_MS 280
 #define BTN_REPEAT_RATE_MS  85
+#define BTN_BOOT_HOLD_MS    5000    // Hold BOOT 5s to open Wi-Fi Config Portal
 
 // ============================================================================
 // 4B. ONBOARD RGB LED (WS2812 on ESP32-S3 SuperMini GPIO 48)

@@ -121,6 +121,7 @@ struct AppSettings {
     String  webPassword = "1510";
     bool    nightMode = true;
     uint8_t sleepTimerMin = 0; // 0 | 15 | 30 | 60
+    uint8_t eqMode = 0;        // 0=WarmBass, 1=DeepBass, 2=SoftSmooth, 3=Flat
     int     favCount = 0;
     int     histCount = 0;
 };
@@ -133,7 +134,11 @@ public:
     void bootTermInit();
     void bootTermStep(const char* label, bool ok, const char* detail = "");
     void bootTermStatus(const char* label, const char* detail = "...");
-    void showWifiPortal(const char* apName, const char* apIp, bool restarting = false);
+    void showWifiPortal(const char* apName, const char* apIp, bool restarting = false, int remainSec = -1);
+    void showBootHoldOverlay(uint32_t heldMs, uint32_t targetMs);
+    void clearBootHoldOverlay();
+    void showBootReleasePrompt();
+    bool isBootHoldActive() const { return _bootHoldActive; }
 
     // Navigation & Screens
     void showHome(bool animate = true);
@@ -153,13 +158,14 @@ public:
         return (_tkRotChangedMs != 0) && ((millis() - _tkRotChangedMs) < windowMs);
     }
     void setInitialVcom(uint8_t vcom) { _cfg.vcom = vcom; }
-    void initHardwareSettings(uint8_t vol, uint8_t br, uint8_t rot, uint8_t vcom, uint8_t tkRot = 0, bool nightMode = true) {
+    void initHardwareSettings(uint8_t vol, uint8_t br, uint8_t rot, uint8_t vcom, uint8_t tkRot = 0, bool nightMode = true, uint8_t eqMode = 0) {
         _cfg.volume = vol;
         _cfg.brightness = br;
         _cfg.rotation = rot;
         _cfg.vcom = vcom;
         _cfg.tiktokRotation = (uint8_t)(tkRot & 3);
         _cfg.nightMode = nightMode;
+        _cfg.eqMode = (eqMode < 4) ? eqMode : 0;
     }
     bool isNightHourActive() const;
     bool isPanelSleeping() const { return _panelSleeping; }
@@ -185,7 +191,10 @@ public:
     void onTikTokStatus(bool ok, const String& status);
     void showLilyScan();
     void showLilyView();
-    void showLoading(const String& message, Screen returnScreen);
+    void showLoading(const String& message, Screen returnScreen, Screen expectedScreen = Screen::PLAYER);
+    bool isStreamStartSuppressed() const {
+        return (_cancelStreamUntilMs != 0) && ((int32_t)(_cancelStreamUntilMs - millis()) > 0);
+    }
     void showPlayer();
     void refreshMusicPlayerMeta();
     void returnFromPlayer();
@@ -282,9 +291,14 @@ private:
     Screen _screen = Screen::BOOT;
     Screen _loadingReturnScreen = Screen::HOME;
     Screen _playerReturnScreen = Screen::HOME;
+    Screen _pendingNetScreen = Screen::BOOT;
     String _loadingMessage;
     uint32_t _loadingStartMs = 0;
     bool     _loadingTimedOut = false;
+    uint32_t _cancelStreamUntilMs = 0;
+    bool     _bootHoldActive = false;
+    bool     _bootHoldWasPortrait = false;
+    uint32_t _bootHoldLastDrawMs = 0;
 
     // Terminal boot state
     int    _termRow = 0;

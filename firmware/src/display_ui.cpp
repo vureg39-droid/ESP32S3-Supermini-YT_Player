@@ -3,6 +3,7 @@
 #include "vn_fonts.h"
 #include "telex.h"
 #include "lunar.h"
+#include "audio_dsp.h"
 #include <ArduinoJson.h>
 #include <JPEGDEC.h>
 #include <Preferences.h>
@@ -89,7 +90,7 @@ static const char* CITY_LIST[] = {
 };
 static constexpr int CITY_COUNT = sizeof(CITY_LIST) / sizeof(CITY_LIST[0]);
 
-static constexpr int SETTINGS_COUNT = 15;
+static constexpr int SETTINGS_COUNT = 16;
 
 static const char* KB_ALPHA[3][10] = {
     {"q", "w", "e", "r", "t", "y", "u", "i", "o", "p"},
@@ -901,41 +902,187 @@ void DisplayUI::bootTermStep(const char* label, bool ok, const char* detail) {
     delay(90);
 }
 
-void DisplayUI::showWifiPortal(const char* apName, const char* apIp, bool restarting) {
+void DisplayUI::showWifiPortal(const char* apName, const char* apIp, bool restarting, int remainSec) {
+    wakePanelIfSleeping();
+    cancelAllAnims();
+    if (_inPortrait) setPortraitMode(false);
+    _bootHoldActive = false;
+    _pendingNetScreen = Screen::BOOT;
     _screen = Screen::BOOT;
+
+    const char* ssid = (apName && apName[0]) ? apName : "ESP32-YouTube-Setup";
+    const char* ip   = (apIp && apIp[0]) ? apIp : "192.168.4.1";
+
     _g->fillScreen(COL_BG);
-    drawHeader("Cài đặt Wi-Fi", "AP", false, false);
+    // Clean dedicated top bar (no stale Wi-Fi signal bars or colliding pills)
+    _g->fillRect(0, 0, TFT_WIDTH, 28, COL_BG);
+    _g->drawFastHLine(10, 28, TFT_WIDTH - 20, COL_LINE);
+    _g->fillCircle(16, 14, 4, COL_ACC);
+    _g->setFont(fontSmall());
+    _g->setTextDatum(ML_DATUM);
+    _g->setTextColor(COL_WHITE, COL_BG);
+    _g->drawString("Cài đặt Wi-Fi", 26, 14);
+
+    char rightPill[16];
+    if (remainSec >= 0) {
+        int mm = remainSec / 60;
+        int ss = remainSec % 60;
+        snprintf(rightPill, sizeof(rightPill), "%02d:%02d", mm, ss);
+    } else {
+        snprintf(rightPill, sizeof(rightPill), "AP Mode");
+    }
+    int rpw = _g->textWidth(rightPill) + 14;
+    int rpx = TFT_WIDTH - 10 - rpw;
+    _g->fillSmoothRoundRect(rpx, 5, rpw, 18, 9, COL_WELL_ACC);
+    _g->drawRoundRect(rpx, 5, rpw, 18, 9, COL_ACC);
+    _g->setTextDatum(MC_DATUM);
+    _g->setTextColor(COL_WHITE, COL_WELL_ACC);
+    _g->drawString(rightPill, rpx + rpw / 2, 14);
 
     if (restarting) {
+        _g->fillSmoothRoundRect(24, 54, 272, 134, 12, COL_PANEL);
+        _g->drawRoundRect(24, 54, 272, 134, 12, COL_ACC);
+        _g->drawRoundRect(25, 55, 270, 132, 11, COL_ACC);
         _g->setFont(fontLarge());
         _g->setTextDatum(MC_DATUM);
-        _g->setTextColor(COL_WHITE, COL_BG);
-        _g->drawString("Đang mở Wi-Fi AP...", TFT_WIDTH / 2, 130);
+        _g->setTextColor(COL_ACC, COL_PANEL);
+        _g->drawString("Đang mở chế độ đổi Wi-Fi", TFT_WIDTH / 2, 96);
+        _g->setFont(fontSmall());
+        _g->setTextColor(COL_SUB, COL_PANEL);
+        _g->drawString("Khởi động lại điểm phát AP...", TFT_WIDTH / 2, 134);
         present();
         return;
     }
 
-    _g->fillSmoothRoundRect(18, 54, TFT_WIDTH - 36, 136, 12, COL_PANEL);
-    _g->drawRoundRect(18, 54, TFT_WIDTH - 36, 136, 12, COL_ACC);
+    _g->fillSmoothRoundRect(16, 38, 288, 154, 12, COL_PANEL);
+    _g->drawRoundRect(16, 38, 288, 154, 12, COL_ACC);
 
     _g->setFont(fontSmall());
     _g->setTextDatum(MC_DATUM);
     _g->setTextColor(COL_DIM, COL_PANEL);
-    _g->drawString("Kết nối Wi-Fi", TFT_WIDTH / 2, 76);
+    _g->drawString("1. Kết nối Wi-Fi trên điện thoại:", TFT_WIDTH / 2, 58);
 
     _g->setFont(fontLarge());
     _g->setTextColor(COL_WHITE, COL_PANEL);
-    _g->drawString(fitWidth(_g, String(apName ? apName : "ESP32-YouTube-Setup"), TFT_WIDTH - 52), TFT_WIDTH / 2, 102);
+    _g->drawString(fitWidth(_g, String(ssid), 268), TFT_WIDTH / 2, 84);
 
-    _g->drawFastHLine(44, 124, TFT_WIDTH - 88, COL_LINE);
+    _g->drawFastHLine(36, 108, 248, COL_LINE);
 
     _g->setFont(fontSmall());
     _g->setTextColor(COL_DIM, COL_PANEL);
-    _g->drawString("Địa chỉ cấu hình", TFT_WIDTH / 2, 142);
+    _g->drawString("2. Mở trình duyệt truy cập:", TFT_WIDTH / 2, 126);
 
     _g->setFont(fontLarge());
+    _g->setTextColor(COL_GREEN, COL_PANEL);
+    _g->drawString(fitWidth(_g, String(ip), 268), TFT_WIDTH / 2, 154);
+
+    _g->setFont(fontSmall());
+    _g->setTextColor(COL_SUB, COL_BG);
+    _g->drawString("Bấm BACK để hủy · Tự nối sau khi lưu", TFT_WIDTH / 2, 214);
+
+    present();
+}
+
+void DisplayUI::showBootHoldOverlay(uint32_t heldMs, uint32_t targetMs) {
+    if (!_tft || !_g) return;
+    uint32_t now = millis();
+    bool firstDraw = !_bootHoldActive;
+    if (!firstDraw && (now - _bootHoldLastDrawMs) < 90UL) return;
+
+    if (firstDraw) {
+        wakePanelIfSleeping();
+        cancelAllAnims();
+        _bootHoldWasPortrait = _inPortrait;
+        if (_inPortrait) setPortraitMode(false);
+        if (_player && _player->isPlaying() && !_player->isAudioOnly()) {
+            _player->setVideoSuspended(true);
+            uint32_t t0 = millis();
+            while (_player->isVideoBusy() && (millis() - t0 < 100UL)) {
+                delay(2);
+            }
+        }
+        _bootHoldActive = true;
+        _g->fillScreen(COL_BG);
+    }
+    _bootHoldLastDrawMs = now;
+
+    if (targetMs == 0) targetMs = 5000UL;
+    uint32_t clamped = (heldMs > targetMs) ? targetMs : heldMs;
+    uint32_t remMs = targetMs - clamped;
+    uint32_t remSec = (remMs + 999UL) / 1000UL;
+
+    _g->fillSmoothRoundRect(34, 42, 252, 156, 12, COL_PANEL);
+    _g->drawRoundRect(34, 42, 252, 156, 12, COL_ACC);
+    _g->drawRoundRect(35, 43, 250, 154, 11, COL_ACC);
+
+    _g->setFont(fontLarge());
+    _g->setTextDatum(MC_DATUM);
+    _g->setTextColor(COL_ACC, COL_PANEL);
+    _g->drawString("Đổi mạng Wi-Fi", 160, 70);
+
+    char cbuf[32];
+    snprintf(cbuf, sizeof(cbuf), "Giữ BOOT thêm %lus...", (unsigned long)remSec);
+    _g->setFont(fontSmall());
     _g->setTextColor(COL_GOLD, COL_PANEL);
-    _g->drawString(apIp ? apIp : "192.168.4.1", TFT_WIDTH / 2, 168);
+    _g->drawString(cbuf, 160, 102);
+
+    _g->fillSmoothRoundRect(52, 126, 216, 12, 6, COL_WELL);
+    int fillW = (int)((clamped * 216UL) / targetMs);
+    if (fillW >= 12) {
+        _g->fillSmoothRoundRect(52, 126, fillW, 12, 6, COL_ACC);
+    } else if (fillW > 0) {
+        _g->fillRect(52, 126, fillW, 12, COL_ACC);
+    }
+
+    _g->setTextColor(COL_SUB, COL_PANEL);
+    _g->drawString("Thả nút BOOT để hủy", 160, 166);
+
+    if (firstDraw) present();
+    else presentRect(34, 42, 252, 156);
+}
+
+void DisplayUI::clearBootHoldOverlay() {
+    if (!_bootHoldActive) return;
+    _bootHoldActive = false;
+    if (_bootHoldWasPortrait) {
+        _bootHoldWasPortrait = false;
+        setPortraitMode(true);
+    }
+    if (_player) {
+        _player->setVideoSuspended(false);
+    }
+    if (_screen == Screen::PLAYER && _player && !_player->isAudioOnly()) {
+        _player->requestFullRedraw();
+    } else {
+        redrawCurrentScreen();
+    }
+}
+
+void DisplayUI::showBootReleasePrompt() {
+    if (!_tft || !_g) return;
+    wakePanelIfSleeping();
+    cancelAllAnims();
+    if (_inPortrait) setPortraitMode(false);
+    _bootHoldActive = true;
+
+    _g->fillScreen(COL_BG);
+    _g->fillSmoothRoundRect(34, 42, 252, 156, 12, COL_PANEL);
+    _g->drawRoundRect(34, 42, 252, 156, 12, COL_GREEN);
+    _g->drawRoundRect(35, 43, 250, 154, 11, COL_GREEN);
+
+    _g->setFont(fontLarge());
+    _g->setTextDatum(MC_DATUM);
+    _g->setTextColor(COL_GREEN, COL_PANEL);
+    _g->drawString("Sẵn sàng đổi Wi-Fi", 160, 70);
+
+    _g->setTextColor(COL_WHITE, COL_PANEL);
+    _g->drawString("Hãy thả nút BOOT", 160, 106);
+
+    _g->fillSmoothRoundRect(52, 132, 216, 10, 5, COL_GREEN);
+
+    _g->setFont(fontSmall());
+    _g->setTextColor(COL_SUB, COL_PANEL);
+    _g->drawString("Tự mở AP ngay khi thả", 160, 168);
 
     present();
 }
@@ -1572,6 +1719,7 @@ void DisplayUI::showHome(bool animate) {
     bool slideBack = animate && !fromFullVisual && (prevScreen != Screen::BOOT && prevScreen != Screen::HOME);
 
     _screen = Screen::HOME;
+    _pendingNetScreen = Screen::BOOT;
     _lastActivityMs = millis();
     _screenEnterMs = _lastActivityMs;
     cancelAllAnims();
@@ -1651,6 +1799,7 @@ void DisplayUI::showClockWeather(uint8_t page) {
     bool needScrub = (_screen == Screen::HOME && (millis() - _screenEnterMs > 8000UL)) ||
                      (_screen == Screen::PLAYER || _screen == Screen::GAME_PLAY);
     _screen = Screen::CLOCK_WEATHER;
+    _pendingNetScreen = Screen::BOOT;
     _screenEnterMs = millis();
     cancelAllAnims();
     _clockTools.tmAdjusting = false;
@@ -3293,6 +3442,7 @@ void DisplayUI::drawKbAnimFrame(float kx, float ky, float kw, float kh) {
 void DisplayUI::showKeyboard() {
     bool needScrub = (_screen == Screen::HOME && (millis() - _screenEnterMs > 8000UL));
     _screen = Screen::KEYBOARD;
+    _pendingNetScreen = Screen::BOOT;
     _screenEnterMs = millis();
     cancelAllAnims();
     _kbRow = 0;
@@ -3475,10 +3625,10 @@ void DisplayUI::pressKeyboardKey() {
         String q = _kbText;
         q.trim();
         if (q.length() > 0) {
-            showLoading("Đang tìm video...", Screen::KEYBOARD);
+            showLoading("Đang tìm video...", Screen::KEYBOARD, Screen::SEARCH_RESULTS);
             _net->sendSearch(q);
         } else {
-            showLoading("Đang tải gợi ý...", Screen::KEYBOARD);
+            showLoading("Đang tải gợi ý...", Screen::KEYBOARD, Screen::SUGGESTIONS);
             _net->sendSuggest("", true);
         }
         return;
@@ -3817,6 +3967,11 @@ void DisplayUI::drawAnimatedListFrame(float curSel, float curScr, bool isFinal) 
 }
 
 void DisplayUI::showSuggestions(const String& query, const std::vector<String>& items) {
+    if (_screen != Screen::SUGGESTIONS && _screen != Screen::KEYBOARD &&
+        !(_screen == Screen::LOADING && _pendingNetScreen == Screen::SUGGESTIONS)) {
+        return;
+    }
+    _pendingNetScreen = Screen::BOOT;
     _screen = Screen::SUGGESTIONS;
     _suggestQuery = query;
     _suggestItems = items;
@@ -3865,6 +4020,7 @@ void DisplayUI::drawSuggestionRow(int idx, bool selected) {
 void DisplayUI::showTopics() {
     bool needScrub = (_screen == Screen::HOME && (millis() - _screenEnterMs > 8000UL));
     _screen = Screen::TOPICS;
+    _pendingNetScreen = Screen::BOOT;
     _screenEnterMs = millis();
     cancelAllAnims();
     _topicSel = 0;
@@ -3910,6 +4066,11 @@ void DisplayUI::drawTopicRow(int idx, bool selected) {
 }
 
 void DisplayUI::showSearchResults(const String& query, const std::vector<VideoItem>& items) {
+    if (_screen != Screen::SEARCH_RESULTS &&
+        !(_screen == Screen::LOADING && _pendingNetScreen == Screen::SEARCH_RESULTS)) {
+        return;
+    }
+    _pendingNetScreen = Screen::BOOT;
     _screen = Screen::SEARCH_RESULTS;
     _listTitle = "Tìm: " + query;
     _listItems = items;
@@ -3921,6 +4082,11 @@ void DisplayUI::showSearchResults(const String& query, const std::vector<VideoIt
 }
 
 void DisplayUI::showRecommend(const std::vector<VideoItem>& items) {
+    if (_screen != Screen::RECOMMEND &&
+        !(_screen == Screen::LOADING && _pendingNetScreen == Screen::RECOMMEND)) {
+        return;
+    }
+    _pendingNetScreen = Screen::BOOT;
     _screen = Screen::RECOMMEND;
     _listTitle = "Đề xuất cho bạn";
     _listItems = items;
@@ -3933,6 +4099,10 @@ void DisplayUI::showRecommend(const std::vector<VideoItem>& items) {
 
 void DisplayUI::showFavorites(const std::vector<VideoItem>& items, const String& toastMsg) {
     bool alreadyFav = (_screen == Screen::FAVORITES);
+    if (!alreadyFav && !(_screen == Screen::LOADING && _pendingNetScreen == Screen::FAVORITES)) {
+        return;
+    }
+    _pendingNetScreen = Screen::BOOT;
     _screen = Screen::FAVORITES;
     _listTitle = "Yêu thích";
     _listItems = items;
@@ -3951,6 +4121,11 @@ void DisplayUI::showFavorites(const std::vector<VideoItem>& items, const String&
 }
 
 void DisplayUI::showHistory(const std::vector<VideoItem>& items) {
+    if (_screen != Screen::HISTORY &&
+        !(_screen == Screen::LOADING && _pendingNetScreen == Screen::HISTORY)) {
+        return;
+    }
+    _pendingNetScreen = Screen::BOOT;
     _screen = Screen::HISTORY;
     _listTitle = "Lịch sử xem";
     _listItems = items;
@@ -3962,6 +4137,11 @@ void DisplayUI::showHistory(const std::vector<VideoItem>& items) {
 }
 
 void DisplayUI::showRadio(const std::vector<VideoItem>& items) {
+    if (_screen != Screen::RADIO &&
+        !(_screen == Screen::LOADING && _pendingNetScreen == Screen::RADIO)) {
+        return;
+    }
+    _pendingNetScreen = Screen::BOOT;
     _screen = Screen::RADIO;
     _listTitle = "Radio Trực Tuyến";
     _listItems = items;
@@ -4076,6 +4256,7 @@ void DisplayUI::showGamesMenu() {
     bool needScrub = (_screen == Screen::GAME_PLAY) ||
                      (_screen == Screen::HOME && (millis() - _screenEnterMs > 8000UL));
     _screen = Screen::GAMES_MENU;
+    _pendingNetScreen = Screen::BOOT;
     _screenEnterMs = millis();
     cancelAllAnims();
     int n = (int)GameId::COUNT;
@@ -4148,7 +4329,7 @@ void DisplayUI::drawGamesMenuRow(int idx, bool selected) {
 // ============================================================================
 void DisplayUI::showPcApps(const std::vector<PcAppItem>& apps) {
     bool already = (_screen == Screen::PC_APPS);
-    bool waiting = (_screen == Screen::LOADING);
+    bool waiting = (_screen == Screen::LOADING && _pendingNetScreen == Screen::PC_APPS);
     _lastPcAppsSyncMs = millis();
 
     // Never hijack active video, game, clock, or home screens on background updates
@@ -4232,6 +4413,7 @@ void DisplayUI::showPcApps(const std::vector<PcAppItem>& apps) {
     if (_pcAppSel >= _pcAppScroll + 5) _pcAppScroll = _pcAppSel - 4;
     if (_pcAppScroll < 0) _pcAppScroll = 0;
     _pcAppsDirty = false;
+    _pendingNetScreen = Screen::BOOT;
     _screen = Screen::PC_APPS;
     _screenEnterMs = millis();
     cancelAllAnims();
@@ -4343,6 +4525,7 @@ void DisplayUI::drawPcAppRow(int idx, bool selected) {
 void DisplayUI::showPcShortcuts() {
     bool needScrub = (_screen == Screen::HOME && (millis() - _screenEnterMs > 8000UL));
     _screen = Screen::PC_SHORTCUTS;
+    _pendingNetScreen = Screen::BOOT;
     _screenEnterMs = millis();
     cancelAllAnims();
     int n = (int)_pcQuickList.size();
@@ -4412,6 +4595,7 @@ void DisplayUI::drawPcShortcutRow(int idx, bool selected) {
 void DisplayUI::showSettings() {
     bool needScrub = (_screen == Screen::HOME && (millis() - _screenEnterMs > 8000UL));
     _screen = Screen::SETTINGS;
+    _pendingNetScreen = Screen::BOOT;
     _screenEnterMs = millis();
     cancelAllAnims();
     _setSel = 0;
@@ -4446,18 +4630,19 @@ void DisplayUI::getSettingLabelVal(int idx, const char*& label, String& val, boo
         case 4: label = "Bỏ quảng cáo";      val = _cfg.sponsorBlock ? "Bật" : "Tắt"; break;
         case 5: label = "Độ sáng";           val = String((_cfg.brightness * 100) / 255) + "%"; break;
         case 6: label = "Âm lượng";          val = String(_cfg.volume) + "%"; break;
-        case 7: label = "Xoay màn hình";     val = (_cfg.rotation == 3) ? "180°" : "0°"; break;
-        case 8: {
+        case 7: label = "Âm thanh (EQ)";     val = AudioDsp::eqModeLabel(_cfg.eqMode); break;
+        case 8: label = "Xoay màn hình";     val = (_cfg.rotation == 3) ? "180°" : "0°"; break;
+        case 9: {
             static const char* const TK_DEGS[4] = {"0°", "90°", "180°", "270°"};
             label = "Xoay TikTok";
             val = TK_DEGS[_cfg.tiktokRotation & 3];
             break;
         }
-        case 9: label = "Thời tiết";         val = _cfg.city; break;
-        case 10: label = "Mật khẩu Web";     val = _cfg.webPassOn ? _cfg.webPassword : "Tắt"; break;
-        case 11: label = "VCOM màn hình";    val = String(_cfg.vcom); break;
-        case 12: label = "Chế độ đêm";       val = _cfg.nightMode ? "Bật (22:30)" : "Tắt"; break;
-        case 13: {
+        case 10: label = "Thời tiết";         val = _cfg.city; break;
+        case 11: label = "Mật khẩu Web";     val = _cfg.webPassOn ? _cfg.webPassword : "Tắt"; break;
+        case 12: label = "VCOM màn hình";    val = String(_cfg.vcom); break;
+        case 13: label = "Chế độ đêm";       val = _cfg.nightMode ? "Bật (22:30)" : "Tắt"; break;
+        case 14: {
             label = "Hẹn giờ ngủ";
             if (_cfg.sleepTimerMin == 0 || _sleepExpireMs == 0) val = "Tắt";
             else {
@@ -4466,7 +4651,7 @@ void DisplayUI::getSettingLabelVal(int idx, const char*& label, String& val, boo
             }
             break;
         }
-        case 14:
+        case 15:
             label = "Cài đặt Wi-Fi";
             val = "Mở AP";
             isAction = true;
@@ -4511,11 +4696,23 @@ void DisplayUI::drawSettingsRow(int idx, bool selected) {
 
 void DisplayUI::adjustSetting(int idx, int dir) {
     _listAnimating = false;
-    if (idx == 14) {
+    if (idx == 15) {
         if (_wifiPortalCb) _wifiPortalCb();
         return;
     }
-    if (idx == 12) {
+    if (idx == 7) {
+        _cfg.eqMode = (uint8_t)((_cfg.eqMode + dir + 4) % 4);
+        if (_player) _player->setEqMode(_cfg.eqMode);
+        Preferences ep;
+        ep.begin("ytplayer", false);
+        ep.putUChar("eq_mode", _cfg.eqMode);
+        ep.end();
+        drawSettingsRow(idx, true);
+        int slot = idx - _setScroll;
+        presentRect(0, 34 + slot * 40, TFT_WIDTH, 40);
+        return;
+    }
+    if (idx == 13) {
         _cfg.nightMode = !_cfg.nightMode;
         Preferences np;
         np.begin("ytplayer", false);
@@ -4526,7 +4723,7 @@ void DisplayUI::adjustSetting(int idx, int dir) {
         presentRect(0, 34 + slot * 40, TFT_WIDTH, 40);
         return;
     }
-    if (idx == 13) {
+    if (idx == 14) {
         static const uint8_t SLEEP_MINS[4] = {0, 15, 30, 60};
         int cur = (_cfg.sleepTimerMin == 15) ? 1 : (_cfg.sleepTimerMin == 30) ? 2 : (_cfg.sleepTimerMin == 60) ? 3 : 0;
         cur = (cur + dir + 4) % 4;
@@ -4543,7 +4740,7 @@ void DisplayUI::adjustSetting(int idx, int dir) {
         presentRect(0, 34 + slot * 40, TFT_WIDTH, 40);
         return;
     }
-    if (idx == 11) {
+    if (idx == 12) {
         int v = (int)_cfg.vcom + dir;
         if (v < 8) v = 54;
         if (v > 54) v = 8;
@@ -4616,7 +4813,7 @@ void DisplayUI::adjustSetting(int idx, int dir) {
             doc["volume"] = _cfg.volume;
             break;
         }
-        case 7:
+        case 8:
             _cfg.rotation = (_cfg.rotation == 3) ? 1 : 3;
             {
                 TftLockGuard lock;
@@ -4630,7 +4827,7 @@ void DisplayUI::adjustSetting(int idx, int dir) {
             }
             doc["rotation"] = _cfg.rotation;
             break;
-        case 8:
+        case 9:
             _cfg.tiktokRotation = (uint8_t)((_cfg.tiktokRotation + dir + 4) & 3);
             {
                 Preferences rp;
@@ -4640,7 +4837,7 @@ void DisplayUI::adjustSetting(int idx, int dir) {
             }
             doc["tiktok_rotation"] = _cfg.tiktokRotation;
             break;
-        case 9: {
+        case 10: {
             int cur = 0;
             for (int i = 0; i < CITY_COUNT; ++i) {
                 if (_cfg.city == CITY_LIST[i]) { cur = i; break; }
@@ -4651,7 +4848,7 @@ void DisplayUI::adjustSetting(int idx, int dir) {
             doc["city"] = _cfg.city;
             break;
         }
-        case 10:
+        case 11:
             _cfg.webPassOn = !_cfg.webPassOn;
             doc["web_pass_on"] = _cfg.webPassOn;
             break;
@@ -4663,7 +4860,7 @@ void DisplayUI::adjustSetting(int idx, int dir) {
         _net->sendSettingUpdate(patch);
     }
 
-    if (idx == 7) {
+    if (idx == 8) {
         drawSettingsAll();
         present();
     } else {
@@ -4730,6 +4927,7 @@ int DisplayUI::getLilyScanRowCount() const {
 void DisplayUI::showLilyScan() {
     bool needScrub = (_screen == Screen::HOME && (millis() - _screenEnterMs > 8000UL));
     _screen = Screen::LILY_SCAN;
+    _pendingNetScreen = Screen::BOOT;
     _screenEnterMs = millis();
     cancelAllAnims();
     _lilyModePicker = true;
@@ -4896,6 +5094,7 @@ void DisplayUI::drawLilyScanRow(int idx, bool selected) {
 
 void DisplayUI::showLilyView() {
     _screen = Screen::LILY_VIEW;
+    _pendingNetScreen = Screen::BOOT;
     _screenEnterMs = millis();
     cancelAllAnims();
     _lilyHomeScroll = 0;
@@ -5947,6 +6146,8 @@ void DisplayUI::showTikTok() {
     }
     _playerReturnScreen = Screen::HOME;
     _screen = Screen::TIKTOK_WAIT;
+    _pendingNetScreen = Screen::BOOT;
+    _cancelStreamUntilMs = 0;
     _screenEnterMs = millis();
     _tkOkPending = false;
     cancelAllAnims();
@@ -5966,7 +6167,7 @@ void DisplayUI::onTikTokStatus(bool ok, const String& status) {
     }
 }
 
-void DisplayUI::showLoading(const String& message, Screen returnScreen) {
+void DisplayUI::showLoading(const String& message, Screen returnScreen, Screen expectedScreen) {
     bool needScrub = (_screen == Screen::HOME && (millis() - _screenEnterMs > 8000UL));
     _loadingReturnScreen = returnScreen;
     if (returnScreen == Screen::SEARCH_RESULTS || returnScreen == Screen::RECOMMEND ||
@@ -5974,6 +6175,8 @@ void DisplayUI::showLoading(const String& message, Screen returnScreen) {
         returnScreen == Screen::RADIO || returnScreen == Screen::HOME) {
         _playerReturnScreen = returnScreen;
     }
+    _pendingNetScreen = expectedScreen;
+    _cancelStreamUntilMs = 0;
     _screen = Screen::LOADING;
     _screenEnterMs = millis();
     cancelAllAnims();
@@ -6012,6 +6215,8 @@ void DisplayUI::drawLoadingSpinner(uint8_t step) {
 
 void DisplayUI::showPlayer() {
     wakePanelIfSleeping();
+    _pendingNetScreen = Screen::BOOT;
+    _cancelStreamUntilMs = 0;
     _screen = Screen::PLAYER;
     _tkOkPending = false;
     cancelAllAnims();
@@ -6071,6 +6276,7 @@ void DisplayUI::returnFromPlayer() {
 }
 
 void DisplayUI::returnFromLoading() {
+    _pendingNetScreen = Screen::BOOT;
     if (_loadingReturnScreen == Screen::KEYBOARD) showKeyboard();
     else if (_loadingReturnScreen == Screen::TOPICS) showTopics();
     else if (_loadingReturnScreen == Screen::SEARCH_RESULTS ||
@@ -6106,6 +6312,16 @@ void DisplayUI::redrawCurrentScreen() {
         case Screen::LILY_SCAN:       drawLilyScanAll(); present(); break;
         case Screen::LILY_VIEW:       drawLilyViewAll(); present(); break;
         case Screen::TIKTOK_WAIT:     drawTikTokStatusScreen(_tkLastTitle.c_str(), _tkLastSub.c_str()); break;
+        case Screen::LOADING:
+            _g->fillScreen(COL_BG);
+            drawHeader("Đang tải", nullptr, false, true);
+            _g->setFont(fontLarge());
+            _g->setTextDatum(MC_DATUM);
+            _g->setTextColor(COL_WHITE, COL_BG);
+            _g->drawString(fitWidth(_g, _loadingMessage, TFT_WIDTH - 28), TFT_WIDTH / 2, 166);
+            drawLoadingSpinner(_bootAnimStep);
+            present();
+            break;
         case Screen::GAME_PLAY:       _games.redraw(); break;
         case Screen::PLAYER:
             if (_player && _player->isAudioOnly()) drawMusicPlayerStatic();
@@ -6423,27 +6639,27 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
                     case 1: showTikTok(); break;
                     case 2:
                         if (!_net->isConnected()) { _net->pokeServerDiscovery(); showToast("Chưa kết nối server"); return; }
-                        showLoading("Đang tải đề xuất...", Screen::HOME);
+                        showLoading("Đang tải đề xuất...", Screen::HOME, Screen::RECOMMEND);
                         _net->sendRequestRecommend();
                         break;
                     case 3:
                         if (!_net->isConnected() && !_net->hasCompanion()) { _net->pokeServerDiscovery(); showToast("Chưa kết nối server"); return; }
-                        showLoading(_net->isConnected() ? "Đang tải Radio..." : "Đang tải Nhạc N16R8...", Screen::HOME);
+                        showLoading(_net->isConnected() ? "Đang tải Radio..." : "Đang tải Nhạc N16R8...", Screen::HOME, Screen::RADIO);
                         _net->sendRequestRadio();
                         break;
                     case 4:
                         if (!_net->isConnected()) { _net->pokeServerDiscovery(); showToast("Chưa kết nối server"); return; }
-                        showLoading("Đang tải yêu thích...", Screen::HOME);
+                        showLoading("Đang tải yêu thích...", Screen::HOME, Screen::FAVORITES);
                         _net->sendRequestFavorites();
                         break;
                     case 5:
                         if (!_net->isConnected()) { _net->pokeServerDiscovery(); showToast("Chưa kết nối server"); return; }
-                        showLoading("Đang tải lịch sử...", Screen::HOME);
+                        showLoading("Đang tải lịch sử...", Screen::HOME, Screen::HISTORY);
                         _net->sendRequestHistory();
                         break;
                     case 6:
                         if (!_net->isConnected()) { _net->pokeServerDiscovery(); showToast("Chưa kết nối server"); return; }
-                        showLoading("Đang tải App PC...", Screen::HOME);
+                        showLoading("Đang tải App PC...", Screen::HOME, Screen::PC_APPS);
                         _net->sendRequestPcApps();
                         break;
                     case 7: showPcShortcuts(); break;
@@ -6552,7 +6768,7 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
             else if (ev == BtnEvent::OK) {
                 String q = _suggestItems[_suggestSel];
                 _kbText = q;
-                showLoading("Đang tìm video...", Screen::SUGGESTIONS);
+                showLoading("Đang tìm video...", Screen::SUGGESTIONS, Screen::SEARCH_RESULTS);
                 _net->sendSearch(q);
                 return;
             }
@@ -6571,7 +6787,7 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
             else if (ev == BtnEvent::DOWN) _topicSel = (_topicSel + 1) % QUICK_TOPIC_COUNT;
             else if (ev == BtnEvent::OK) {
                 String q = QUICK_TOPICS[_topicSel];
-                showLoading("Đang tìm video...", Screen::TOPICS);
+                showLoading("Đang tìm video...", Screen::TOPICS, Screen::SEARCH_RESULTS);
                 _net->sendSearch(q);
                 return;
             }
@@ -6608,7 +6824,7 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
             } else if (ev == BtnEvent::OK) {
                 const VideoItem& it = _listItems[_listSel];
                 _playerReturnScreen = _screen;
-                showLoading("Đang phát...", _screen);
+                showLoading("Đang phát...", _screen, Screen::PLAYER);
                 _net->sendPlay(it.id, it.url, it.title);
                 return;
             }
@@ -6999,6 +7215,7 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
             if (isRepeat) break;
             if (ev == BtnEvent::BACK) {
                 _tkOkPending = false;
+                _cancelStreamUntilMs = millis() + 1200UL;
                 if (_net && _net->isConnected()) _net->sendStop();
                 setPortraitMode(false);
                 showHome(true);
@@ -7022,6 +7239,7 @@ void DisplayUI::handleButton(BtnEvent ev, bool isRepeat) {
 
         case Screen::LOADING: {
             if (ev == BtnEvent::BACK) {
+                _cancelStreamUntilMs = millis() + 1200UL;
                 _net->sendStop();
                 returnFromLoading();
             }
@@ -7154,6 +7372,11 @@ void DisplayUI::tick() {
             drawAlarmOverlay();
             presentRect(34, 54, 252, 132);
         }
+        return;
+    }
+
+    // Hold-BOOT 5s Wi-Fi overlay owns the screen while active
+    if (_bootHoldActive) {
         return;
     }
 
@@ -7438,7 +7661,7 @@ void DisplayUI::tick() {
 
     // Idle 1-minute auto-transition from HOME -> Clock & Weather
     if (_screen == Screen::HOME && (!_player || !_player->isPlaying())) {
-        if (now - _lastActivityMs >= 60000UL) {
+        if (now - _lastActivityMs >= IDLE_CLOCK_TIMEOUT_MS) {
             showClockWeather(0);
             return;
         }

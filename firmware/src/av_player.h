@@ -3,6 +3,7 @@
 #include <JPEGDEC.h>
 #include "config.h"
 #include "display_driver.h"
+#include "audio_dsp.h"
 
 struct StreamMeta {
     char     id[32];
@@ -57,12 +58,18 @@ public:
     // Controls & OSD
     void setVolume(uint8_t vol);
     uint8_t getVolume() const { return _volume; }
+    void setEqMode(uint8_t mode);
+    uint8_t getEqMode() const { return _eqMode; }
     void startAlarmRing(uint32_t maxDurationMs = 45000UL);
     void stopAlarmRing();
     bool isAlarmRinging() const { return _alarmRinging; }
     void playShortBeep();
     void triggerOSD(uint32_t durationMs = OSD_TIMEOUT_MS);
     void triggerVolumeOSD(uint32_t durationMs = 1600);
+    void setVideoSuspended(bool suspended) { _videoSuspended = suspended; }
+    bool isVideoSuspended() const { return _videoSuspended; }
+    bool isVideoBusy() const { return _videoTaskBusy; }
+    void requestFullRedraw() { _needFullClear = true; }
     void prepareTikTokSwipe();
     bool isSwiping() const { return _swipeInProgress; }
     bool isOSDVisible() const { return _osdVisible || _volOsdVisible; }
@@ -147,11 +154,15 @@ private:
     volatile bool     _audioRebuffering = false;
     volatile bool     _streamEnded = false;
     volatile bool     _videoTaskBusy = false;
+    volatile bool     _videoSuspended = false;
     volatile bool     _needFullClear = false;
     volatile uint32_t _streamBeginMs = 0;
     volatile uint64_t _audioSamplesPlayed = 0;
     volatile uint8_t  _volume = DEFAULT_VOLUME;
     volatile int32_t  _volQ15 = 18000;
+    AudioDsp          _dsp;
+    volatile uint8_t  _eqMode = 0;
+    volatile bool     _eqDirty = true;
 
     // OSD overlay state
     volatile bool     _osdVisible = false;

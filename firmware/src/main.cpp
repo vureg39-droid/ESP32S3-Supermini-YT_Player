@@ -33,7 +33,10 @@ static uint8_t           lastSavedNvsBr  = 255;
 static uint8_t           lastSavedNvsRot = 255;
 static uint8_t           lastSavedNvsTkRot = 255;
 
-static void triggerWifiConfigPortal();
+static void triggerWifiConfigPortal(bool waitBootRelease);
+static void triggerWifiPortalFromMenu() {
+    triggerWifiConfigPortal(false);
+}
 
 static void applySettingsJson(const String& jsonStr) {
     JsonDocument doc;
@@ -320,6 +323,11 @@ static void processNetEvents() {
     while (netClient.popEvent(evt)) {
         switch (evt.type) {
             case PKT_STREAM_START:
+                if (!avPlayer.isAirPlay() && ui.isStreamStartSuppressed()) {
+                    avPlayer.endStream();
+                    if (netClient.isConnected()) netClient.sendStop();
+                    break;
+                }
                 if (avPlayer.isAirPlay() ||
                     (ui.getCurrentScreen() != Screen::LILY_VIEW &&
                      ui.getCurrentScreen() != Screen::LILY_SCAN)) {
@@ -550,9 +558,10 @@ static void processNetEvents() {
     }
 }
 
-static void triggerWifiConfigPortal() {
+static void triggerWifiConfigPortal(bool waitBootRelease) {
     Serial.println("[WIFI] Opening WiFiManager Config Portal...");
     if (avPlayer.isPlaying()) avPlayer.endStream();
+    lilyClient.disconnect(true);
     if (netClient.isConnected()) netClient.sendStop();
 
     Preferences prefs;
@@ -560,8 +569,22 @@ static void triggerWifiConfigPortal() {
     prefs.putBool("force_portal", true);
     prefs.end();
 
+    if (waitBootRelease && digitalRead(BTN_BOOT_PIN) == LOW) {
+        ui.showBootReleasePrompt();
+        uint32_t highSinceMs = 0;
+        while (true) {
+            if (digitalRead(BTN_BOOT_PIN) == HIGH) {
+                if (highSinceMs == 0) highSinceMs = millis();
+                else if ((millis() - highSinceMs) >= 120UL) break;
+            } else {
+                highSinceMs = 0;
+            }
+            delay(10);
+        }
+    }
+
     ui.showWifiPortal("ESP32-YouTube-Setup", "192.168.4.1", true);
-    delay(600);
+    delay(400);
     ESP.restart();
 }
 
@@ -585,6 +608,8 @@ void setup() {
     uint8_t savedVcom = prefs.getUChar("vcom_v2", LGFX_ST7789::DEFAULT_VCOM);
     if (savedVcom < 8 || savedVcom > 54) savedVcom = LGFX_ST7789::DEFAULT_VCOM;
     bool savedNight = prefs.isKey("night_mode") ? prefs.getBool("night_mode", true) : true;
+    uint8_t savedEq = prefs.getUChar("eq_mode", 0);
+    if (savedEq > 3) savedEq = 0;
     bool savedAlmOn = prefs.isKey("alm_on") ? prefs.getBool("alm_on", false) : false;
     uint8_t savedAlmH = prefs.getUChar("alm_h", 7);
     uint8_t savedAlmM = prefs.getUChar("alm_m", 0);
@@ -603,10 +628,14 @@ void setup() {
     tft.setRotation(savedRot);
     tft.setBrightness(savedBr);
 
+    pinMode(BTN_BACK_PIN, INPUT_PULLUP);
+    pinMode(BTN_BOOT_PIN, INPUT_PULLUP);
+
     ui.begin(&tft, &avPlayer, &netClient, &lilyClient);
-    ui.initHardwareSettings(savedVol, savedBr, savedRot, savedVcom, savedTkRot, savedNight);
+    avPlayer.setEqMode(savedEq);
+    ui.initHardwareSettings(savedVol, savedBr, savedRot, savedVcom, savedTkRot, savedNight, savedEq);
     ui.initAlarmSettings(savedAlmOn, savedAlmH, savedAlmM);
-    ui.setWifiPortalCallback(triggerWifiConfigPortal);
+    ui.setWifiPortalCallback(triggerWifiPortalFromMenu);
 
     // Terminal Hardware Check Boot Sequence
     ui.bootTermInit();
@@ -648,7 +677,6 @@ void setup() {
     WiFiManager wm;
     wm.setDebugOutput(false);
     wm.setConnectTimeout(12);
-    wm.setConfigPortalTimeout(forcePortal ? 300 : 180);
 
     WiFiManagerParameter customSrvIp("server_ip", "Server IP (PC - tuy chon)", savedSrvIp.c_str(), 40);
     wm.addParameter(&customSrvIp);
@@ -656,16 +684,63 @@ void setup() {
         ui.showWifiPortal(myWm->getConfigPortalSSID().c_str(), WiFi.softAPIP().toString().c_str());
     });
 
-    bool wifiOk = false;
-    if (forcePortal) {
+    auto reprintBootSummary = [&]() {
+        ui.bootTermInit();
+        snprintf(detail, sizeof(detail), " %dx%d ST7789", (int)tft.width(), (int)tft.height());
+        ui.bootTermStep("Screen", tft.width() > 0 && tft.height() > 0, detail);
+        snprintf(detail, sizeof(detail), " PSRAM %uMB", (unsigned)psramMb);
+        ui.bootTermStep("Memory", psramMb > 0, detail);
+        snprintf(detail, sizeof(detail), " I2S %uHz", (unsigned)AUDIO_SAMPLE_RATE);
+        ui.bootTermStep("Audio", avOk, detail);
+        ui.bootTermStatus("WiFi", "...");
+    };
+
+    auto runInteractivePortal = [&](uint32_t timeoutSec) -> bool {
         WiFi.persistent(true);
-        wifiOk = wm.startConfigPortal("ESP32-YouTube-Setup");
-    } else {
-        wm.setConfigPortalTimeout(10); // Don't hang offline if router absent; check N16R8-Direct SoftAP below
-        wifiOk = wm.autoConnect("ESP32-YouTube-Setup");
-        if (!wifiOk && routerSsid.length() > 0 && WiFi.SSID() != routerSsid) {
-            ui.bootTermStatus("WiFi", (String(" ") + routerSsid).c_str());
-            WiFi.persistent(true);
+        wm.setConfigPortalTimeout(timeoutSec);
+        wm.setConfigPortalBlocking(false);
+        wm.startConfigPortal("ESP32-YouTube-Setup");
+
+        uint32_t portalStartMs = millis();
+        uint32_t backLowSince = 0;
+        int lastRemSec = -1;
+        while (wm.getConfigPortalActive()) {
+            wm.process();
+            uint32_t elSec = (millis() - portalStartMs) / 1000UL;
+            if (elSec >= timeoutSec) {
+                wm.stopConfigPortal();
+                break;
+            }
+            int remSec = (int)(timeoutSec - elSec);
+            if (remSec != lastRemSec) {
+                lastRemSec = remSec;
+                ui.showWifiPortal(wm.getConfigPortalSSID().c_str(),
+                                  WiFi.softAPIP().toString().c_str(), false, remSec);
+            }
+            if (digitalRead(BTN_BACK_PIN) == LOW) {
+                if (backLowSince == 0) backLowSince = millis();
+                else if ((millis() - backLowSince) >= 40UL) {
+                    wm.stopConfigPortal();
+                    break;
+                }
+            } else {
+                backLowSince = 0;
+            }
+            delay(10);
+        }
+        WiFi.softAPdisconnect(true);
+        WiFi.mode(WIFI_STA);
+        return (WiFi.status() == WL_CONNECTED);
+    };
+
+    bool wifiOk = false;
+    bool showedPortalUi = false;
+    if (forcePortal) {
+        showedPortalUi = true;
+        wifiOk = runInteractivePortal(300);
+        if (!wifiOk && routerSsid.length() > 0) {
+            WiFi.persistent(false);
+            WiFi.mode(WIFI_STA);
             WiFi.begin(routerSsid.c_str(), routerPass.c_str());
             uint32_t tRouter = millis();
             while (WiFi.status() != WL_CONNECTED && (millis() - tRouter < 6000UL)) {
@@ -674,7 +749,6 @@ void setup() {
             wifiOk = (WiFi.status() == WL_CONNECTED);
         }
         if (!wifiOk) {
-            ui.bootTermStatus("WiFi", "N16R8-Direct...");
             WiFi.persistent(false);
             WiFi.begin("N16R8-Direct", "12345678");
             uint32_t tAp = millis();
@@ -683,6 +757,41 @@ void setup() {
             }
             wifiOk = (WiFi.status() == WL_CONNECTED);
         }
+    } else if (routerSsid.length() > 0) {
+        ui.bootTermStatus("WiFi", (String(" ") + routerSsid).c_str());
+        WiFi.persistent(false);
+        WiFi.begin(routerSsid.c_str(), routerPass.c_str());
+        uint32_t tRouter = millis();
+        while (WiFi.status() != WL_CONNECTED && (millis() - tRouter < 10000UL)) {
+            delay(150);
+        }
+        wifiOk = (WiFi.status() == WL_CONNECTED);
+        if (!wifiOk) {
+            ui.bootTermStatus("WiFi", " N16R8-Direct...");
+            WiFi.persistent(false);
+            WiFi.begin("N16R8-Direct", "12345678");
+            uint32_t tAp = millis();
+            while (WiFi.status() != WL_CONNECTED && (millis() - tAp < 5500UL)) {
+                delay(150);
+            }
+            wifiOk = (WiFi.status() == WL_CONNECTED);
+        }
+    } else {
+        showedPortalUi = true;
+        wifiOk = runInteractivePortal(180);
+        if (!wifiOk) {
+            WiFi.persistent(false);
+            WiFi.begin("N16R8-Direct", "12345678");
+            uint32_t tAp = millis();
+            while (WiFi.status() != WL_CONNECTED && (millis() - tAp < 5500UL)) {
+                delay(150);
+            }
+            wifiOk = (WiFi.status() == WL_CONNECTED);
+        }
+    }
+
+    if (showedPortalUi) {
+        reprintBootSummary();
     }
 
     if (wifiOk && WiFi.SSID().length() > 0 && WiFi.SSID() != "N16R8-Direct") {
@@ -763,15 +872,25 @@ void loop() {
     processNetEvents();
     lilyClient.poll();
 
+    // 2b. Live BOOT (GPIO 0) 5-second Wi-Fi portal hold overlay
+    if (bootCompleted) {
+        uint32_t bootHeld = buttons.bootHoldMs();
+        if (bootHeld >= 800UL) {
+            ui.showBootHoldOverlay(bootHeld, BTN_BOOT_HOLD_MS);
+        } else if (ui.isBootHoldActive()) {
+            ui.clearBootHoldOverlay();
+        }
+    }
+
     // 3. Drain up to 6 queued hardware button events for zero-lag response
     for (int i = 0; i < 6; ++i) {
         BtnEvent ev = buttons.poll();
         if (ev == BtnEvent::NONE) break;
-        if (ev == BtnEvent::OK_LONG_3S) {
-            triggerWifiConfigPortal();
+        if (ev == BtnEvent::BOOT_LONG_5S) {
+            triggerWifiConfigPortal(true);
             return;
         }
-        if (bootCompleted) {
+        if (bootCompleted && !ui.isBootHoldActive()) {
             ui.handleButton(ev, buttons.isLastRepeat());
         }
     }

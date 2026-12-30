@@ -4,6 +4,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
+#include "button_debounce.h"
 
 enum class BtnEvent : uint8_t {
     NONE = 0,
@@ -13,7 +14,7 @@ enum class BtnEvent : uint8_t {
     RIGHT,
     OK,
     BACK,
-    OK_LONG_3S
+    BOOT_LONG_5S
 };
 
 static constexpr uint8_t BTN_HOLD_UP    = (1u << 0);
@@ -32,6 +33,7 @@ public:
     BtnEvent poll();
     void flushQueue();
     static uint8_t heldMask();
+    uint32_t bootHoldMs() const { return _bootHoldMs; }
 
     // Optional "fast path": called inside the button task the moment a press/repeat
     // is detected. Return true if the event was fully handled (not queued).
@@ -45,26 +47,24 @@ public:
 
 private:
     struct BtnState {
-        uint8_t  pin;
-        BtnEvent event;
-        bool     repeatable;
-        bool     pressed;
-        uint32_t lastChangeMs;
-        uint32_t pressedAtMs;
-        uint32_t lastRepeatMs;
-        bool     repeatStarted;
-        bool     longFired;
+        uint8_t        pin;
+        BtnEvent       event;
+        bool           repeatable;
+        DebouncedInput db;
     };
 
-    BtnState      _btns[6];
-    QueueHandle_t _queue = nullptr;
-    TaskHandle_t  _task = nullptr;
-    bool        (*_fast)(BtnEvent) = nullptr;
-    void        (*_tick)() = nullptr;
-    volatile bool _lastRepeat = false;
-    volatile bool _fastRepeat = false;
+    BtnState          _btns[6];
+    DebouncedInput    _bootBtn;
+    QueueHandle_t     _queue = nullptr;
+    TaskHandle_t      _task = nullptr;
+    bool            (*_fast)(BtnEvent) = nullptr;
+    void            (*_tick)() = nullptr;
+    volatile bool     _lastRepeat = false;
+    volatile bool     _fastRepeat = false;
+    volatile uint32_t _bootHoldMs = 0;
 
     static void taskEntry(void* arg);
     void scanLoop();
     void emit(BtnEvent ev, bool isRepeat);
+    void emitDirect(BtnEvent ev);
 };

@@ -486,8 +486,8 @@ async def fetch_sponsor_segments(vid: str) -> List[Tuple[float, float]]:
 
 def build_audio_filter(norm: bool = True) -> str:
     if norm:
-        return "highpass=f=95,dynaudnorm=f=250:g=15:p=0.9:m=8:r=0.2,aresample=async=1:first_pts=0,volume=0.82,alimiter=limit=0.85:attack=3:release=40"
-    return "highpass=f=95,aresample=async=1:first_pts=0,volume=0.82,alimiter=limit=0.85:attack=3:release=40"
+        return "highpass=f=60,dynaudnorm=f=250:g=15:p=0.9:m=6:r=0.25,aresample=async=1:first_pts=0,volume=0.84,alimiter=limit=0.88:attack=3:release=40"
+    return "highpass=f=60,aresample=async=1:first_pts=0,volume=0.84,alimiter=limit=0.88:attack=3:release=40"
 
 
 def build_video_filter(scale_mode: str, portrait: bool = False) -> str:

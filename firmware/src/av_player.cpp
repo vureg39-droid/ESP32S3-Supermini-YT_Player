@@ -72,6 +72,9 @@ bool AVPlayer::begin(LGFX_ST7789* tft) {
     _jpegDecodeBuf  = (uint8_t*)heap_caps_malloc(VIDEO_MAX_FRAME_SZ, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 
     initI2S();
+    _dsp.configure(_eqMode, (float)AUDIO_SAMPLE_RATE);
+    _dsp.reset();
+    _eqDirty = false;
     _initialized = true;
     Serial.printf("[AV] PSRAM buffers OK. Free PSRAM: %u B | Free SRAM: %u B\n",
                   ESP.getFreePsram(), heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
@@ -167,6 +170,8 @@ void AVPlayer::beginStream(const StreamMeta& meta) {
     _osdVisible = false;
     _osdDirty = false;
     _pendingSlideInDir = meta.isTikTok ? meta.slideDir : 0;
+    _eqDirty = true;
+    _videoSuspended = false;
     _isAirPlay = meta.isAirPlay;
     _isTikTok = meta.isTikTok;
     _playing = true;
@@ -179,6 +184,7 @@ void AVPlayer::beginStream(const StreamMeta& meta) {
 void AVPlayer::endStream() {
     _playing = false;
     _paused = false;
+    _videoSuspended = false;
     _isAirPlay = false;
     _isTikTok = false;
     _osdVisible = false;
@@ -242,6 +248,7 @@ void AVPlayer::flushAudio() {
     _audioRebuffering = false;
     _streamBeginMs = millis();
     _bassPulse = 0.0f;
+    _eqDirty = true;
     i2s_zero_dma_buffer(I2S_NUM_0);
 }
 
@@ -297,6 +304,12 @@ void AVPlayer::setVolume(uint8_t vol) {
     // Natural perceptual hybrid dB curve: audible whisper at 2..20%, rich & distortion-free at 75..100%
     float norm = (float)vol / 100.0f;
     _volQ15 = (int32_t)(norm * (0.20f + 0.80f * norm) * 26200.0f);
+}
+
+void AVPlayer::setEqMode(uint8_t mode) {
+    uint8_t m = (mode < 4U) ? mode : 0U;
+    _eqMode = m;
+    _eqDirty = true;
 }
 
 void AVPlayer::triggerOSD(uint32_t durationMs) {
@@ -787,6 +800,16 @@ void AVPlayer::audioTaskLoop() {
             got = popAudioPCM((uint8_t*)monoBuf, MONO_BYTES);
             samplesRead = got / 2U;
         }
+        if (_eqDirty) {
+            _eqDirty = false;
+            _dsp.configure(_eqMode, (float)AUDIO_SAMPLE_RATE);
+            if (!_audioStarted || needFadeIn) {
+                _dsp.reset();
+            }
+        }
+        if (samplesRead > 0) {
+            _dsp.processBlock(monoBuf, samplesRead);
+        }
         int32_t targetGain = _volQ15;
         int32_t targetDuck = chimeActive ? 6144 : ((ttsSamples > 0 || _ttsCount > 0) ? 8192 : 32768);
         if (needFadeIn) curGain = targetGain;
@@ -924,7 +947,7 @@ void AVPlayer::videoTaskLoop() {
     if (!frameCopy) frameCopy = (uint8_t*)malloc(VIDEO_MAX_FRAME_SZ);
 
     while (true) {
-        if (!_playing || _meta.audioOnly || !frameCopy || !_frameBuf) {
+        if (!_playing || _meta.audioOnly || !frameCopy || !_frameBuf || _videoSuspended) {
             _videoTaskBusy = false;
             vTaskDelay(pdMS_TO_TICKS(15));
             continue;

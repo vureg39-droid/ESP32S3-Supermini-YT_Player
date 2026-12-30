@@ -98,9 +98,11 @@ private:
     volatile uint32_t  _pcmCount     = 0;
     RtpSlot*  _rtpSlots     = nullptr;
     int16_t*  _decStereo    = nullptr;
+    int16_t*  _decMono44    = nullptr;
     int16_t*  _decMono      = nullptr;
     int16_t*  _lastGoodMono = nullptr;
     int       _lastGoodLen  = 0;
+    int16_t   _dsHist[14]{};
     uint8_t*  _rtspRxBuf    = nullptr;
     uint8_t*  _probeRxBuf   = nullptr;
     uint8_t*  _udpRxBuf     = nullptr;

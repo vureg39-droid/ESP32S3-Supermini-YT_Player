@@ -29,14 +29,31 @@ static volatile bool s_needNetRefresh = false;
 static bool s_hasSavedRouter = false;
 static uint32_t s_apEnteredMs = 0;
 
-static void triggerWifiPortal() {
+static void triggerWifiPortal(bool waitBootRelease) {
     Serial.println("[WIFI] Opening N16R8-Companion-Setup portal...");
     Preferences prefs;
     prefs.begin("companion", false);
     prefs.putBool("force_portal", true);
     prefs.end();
+    if (waitBootRelease && digitalRead(BOOT_BTN_PIN) == LOW) {
+        oled.showBootReleaseBanner();
+        uint32_t highSinceMs = 0;
+        while (true) {
+            if (digitalRead(BOOT_BTN_PIN) == HIGH) {
+                if (highSinceMs == 0) highSinceMs = millis();
+                else if ((millis() - highSinceMs) >= 120UL) break;
+            } else {
+                highSinceMs = 0;
+            }
+            delay(10);
+        }
+    }
     delay(200);
     ESP.restart();
+}
+
+static void triggerWifiPortalFromWeb() {
+    triggerWifiPortal(false);
 }
 
 static void connectWifi() {
@@ -151,7 +168,7 @@ void setup() {
     httpsWorker.setBusyCheck([]() -> bool { return hskEngine.isStreamingTts() || airplay.isActive(); });
     httpsWorker.startTask();
     portal.setBgTickCallback(serviceBackgroundTick);
-    portal.begin(&store, &httpsWorker, &oled, &hskEngine, &airplay, triggerWifiPortal);
+    portal.begin(&store, &httpsWorker, &oled, &hskEngine, &airplay, triggerWifiPortalFromWeb);
     s_needNetRefresh = false; // Initial connectWifi() already registered mDNS above
 }
 
@@ -219,34 +236,54 @@ static void maintainWifi(uint32_t nowMs) {
 }
 
 static void handleBootButton(uint32_t nowMs) {
-    static bool lastBtn = true;
-    static uint32_t lastDebounceMs = 0;
+    static bool initialized = false;
+    static bool stableDown = false;
+    static bool rawLast = false;
+    static uint32_t rawChangeMs = 0;
     static uint32_t pressStartMs = 0;
     static uint32_t lastProgressMs = 0;
     static bool longTriggered = false;
-    bool cur = digitalRead(BOOT_BTN_PIN);
-    if (cur != lastBtn && (nowMs - lastDebounceMs > 40)) {
-        lastDebounceMs = nowMs;
-        lastBtn = cur;
-        if (cur == LOW) {
-            pressStartMs = nowMs;
-            lastProgressMs = 0;
-            longTriggered = false;
-        } else {
-            oled.clearBootHoldProgress();
-            if (!longTriggered && pressStartMs > 0) {
-                uint32_t dur = nowMs - pressStartMs;
-                if (dur < 1500UL) oled.cycleButtonPage();
+
+    bool rawDown = (digitalRead(BOOT_BTN_PIN) == LOW);
+    if (!initialized) {
+        initialized = true;
+        stableDown = rawDown;
+        rawLast = rawDown;
+        rawChangeMs = nowMs;
+        pressStartMs = nowMs;
+        longTriggered = rawDown;
+        return;
+    }
+
+    if (rawDown != rawLast) {
+        rawLast = rawDown;
+        rawChangeMs = nowMs;
+        return;
+    }
+
+    if (rawDown != stableDown) {
+        if ((uint32_t)(nowMs - rawChangeMs) >= 24UL) {
+            stableDown = rawDown;
+            if (rawDown) {
+                pressStartMs = nowMs;
+                lastProgressMs = 0;
+                longTriggered = false;
+            } else {
+                oled.clearBootHoldProgress();
+                if (!longTriggered && pressStartMs > 0) {
+                    uint32_t dur = nowMs - pressStartMs;
+                    if (dur < 1500UL) oled.cycleButtonPage();
+                }
+                pressStartMs = 0;
             }
-            pressStartMs = 0;
         }
-    } else if (cur == LOW && !longTriggered && pressStartMs > 0) {
+    } else if (stableDown && !longTriggered && pressStartMs > 0) {
         uint32_t held = nowMs - pressStartMs;
         if (held >= 5000UL) {
             longTriggered = true;
             oled.clearBootHoldProgress();
-            triggerWifiPortal();
-        } else if (held >= 1000UL && (lastProgressMs == 0 || (nowMs - lastProgressMs >= 120UL))) {
+            triggerWifiPortal(true);
+        } else if (held >= 800UL && (lastProgressMs == 0 || (nowMs - lastProgressMs >= 100UL))) {
             lastProgressMs = nowMs;
             oled.showBootHoldProgress(held, 5000UL);
         }

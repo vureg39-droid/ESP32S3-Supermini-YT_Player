@@ -698,6 +698,29 @@ void OledDashboard::clearBootHoldProgress() {
     }
 }
 
+void OledDashboard::showBootReleaseBanner() {
+    _bootHoldActive = false;
+    wakeDisplay();
+    setBacklight(BL_ACTIVE);
+    if (!_oledOk || !_tftImpl || !_tftImpl->sprOk) return;
+
+    lgfx::LGFX_Sprite& s = _tftImpl->spr;
+    s.fillScreen(C_BG);
+    s.fillSmoothRoundRect(16, 42, 208, 156, 14, C_CARD);
+    s.drawRoundRect(16, 42, 208, 156, 14, C_GREEN);
+    s.setFont(fontLarge());
+    s.setTextDatum(MC_DATUM);
+    s.setTextColor(C_GREEN, C_CARD);
+    s.drawString("Sẵn sàng đổi Wi-Fi", 120, 74);
+    s.setTextColor(C_TEXT, C_CARD);
+    s.drawString("Hãy thả nút BOOT", 120, 108);
+    drawSlimBar(&s, 28, 134, 184, 10, 100.0f, C_GREEN);
+    s.setFont(fontSmall());
+    s.setTextColor(C_SUB, C_CARD);
+    s.drawString("Tự mở AP ngay khi thả", 120, 168);
+    s.pushSprite(0, 0);
+}
+
 void OledDashboard::showPortalBanner() {
     wakeDisplay();
     setBacklight(BL_ACTIVE);
