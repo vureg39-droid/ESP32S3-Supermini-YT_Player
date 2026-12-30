@@ -133,7 +133,8 @@ void WifiStreamClient::ensureWifi() {
     if (now - lastRetryMs >= 8000UL) {
         lastRetryMs = now;
         _wifiFailCount++;
-        if (WiFi.status() != WL_IDLE_STATUS) {
+        WiFi.persistent(false);
+        if (WiFi.status() != WL_IDLE_STATUS && WiFi.status() != WL_DISCONNECTED) {
             WiFi.disconnect(false);
         }
         if (_wifiFailCount >= 4 && (_wifiFailCount % 4) == 0) {
@@ -199,16 +200,29 @@ bool WifiStreamClient::discoverServer() {
     uint32_t waitMs = (_serverIp.length() > 0) ? 260UL : 450UL;
     uint32_t waitStart = millis();
     while (millis() - waitStart < waitMs) {
+        if (_needOfflineWeather || _needOfflineRadio || _needOfflineTts || _needOfflineAudio) {
+            _udp.stop();
+            return false;
+        }
+        if (_apWakeFd >= 0) {
+            char wk[16]{};
+            if (lwip_recv(_apWakeFd, wk, sizeof(wk) - 1, MSG_PEEK | MSG_DONTWAIT) > 0) {
+                _udp.stop();
+                return false;
+            }
+        }
         int pktLen = _udp.parsePacket();
         if (pktLen > 0) {
             char buf[64]{};
             int n = _udp.read(buf, sizeof(buf) - 1);
-            buf[n] = '\0';
-            if (strncmp(buf, "ESPYT_SERVER:", 13) == 0) {
-                foundPc = true;
-                pcIp = _udp.remoteIP().toString();
-                pcPort = (uint16_t)atoi(buf + 13);
-                break;
+            if (n > 0) {
+                buf[n] = '\0';
+                if (strncmp(buf, "ESPYT_SERVER:", 13) == 0) {
+                    foundPc = true;
+                    pcIp = _udp.remoteIP().toString();
+                    pcPort = (uint16_t)atoi(buf + 13);
+                    break;
+                }
             }
         }
         vTaskDelay(pdMS_TO_TICKS(10));
@@ -216,6 +230,7 @@ bool WifiStreamClient::discoverServer() {
     _udp.stop();
 
     if (foundPc) {
+        _cachedTcpFailStreak = 0;
         if (_compMtx) xSemaphoreTake(_compMtx, portMAX_DELAY);
         _serverIp = pcIp;
         _serverPort = pcPort;
@@ -227,18 +242,25 @@ bool WifiStreamClient::discoverServer() {
         if (connectTcp()) return true;
     }
 
-    // Fallback to cached PC Server IP if UDP broadcast was missed
-    Preferences prefs;
-    prefs.begin("ytplayer", true);
-    String cachedIp = prefs.getString("srv_ip", "");
-    prefs.end();
-    if (cachedIp.isEmpty() && strlen(SERVER_HOST) > 0) cachedIp = SERVER_HOST;
-    if (cachedIp.length() > 0) {
-        if (_compMtx) xSemaphoreTake(_compMtx, portMAX_DELAY);
-        _serverIp = cachedIp;
-        _serverPort = SERVER_TCP_PORT;
-        if (_compMtx) xSemaphoreGive(_compMtx);
-        if (connectTcp()) return true;
+    // Fallback to cached PC Server IP if UDP broadcast was missed (skip repeated blocking after 2 fails)
+    _serverProbeCount++;
+    if (_cachedTcpFailStreak < 2 || (_serverProbeCount % 6U) == 0U) {
+        Preferences prefs;
+        prefs.begin("ytplayer", true);
+        String cachedIp = prefs.getString("srv_ip", "");
+        prefs.end();
+        if (cachedIp.isEmpty() && strlen(SERVER_HOST) > 0) cachedIp = SERVER_HOST;
+        if (cachedIp.length() > 0) {
+            if (_compMtx) xSemaphoreTake(_compMtx, portMAX_DELAY);
+            _serverIp = cachedIp;
+            _serverPort = SERVER_TCP_PORT;
+            if (_compMtx) xSemaphoreGive(_compMtx);
+            if (connectTcp()) {
+                _cachedTcpFailStreak = 0;
+                return true;
+            }
+            if (_cachedTcpFailStreak < 250) _cachedTcpFailStreak++;
+        }
     }
     if (_compMtx) xSemaphoreTake(_compMtx, portMAX_DELAY);
     _serverIp = "";
@@ -541,15 +563,17 @@ bool WifiStreamClient::discoverCompanion() {
         if (plen > 0) {
             char buf[64]{};
             int n = probe.read(buf, sizeof(buf) - 1);
-            buf[n] = '\0';
-            if (strncmp(buf, "ESPYT_COMPANION:", 16) == 0) {
-                const char* rest = buf + 16;
-                const char* colon = strchr(rest, ':');
-                foundIp = colon ? String(rest).substring(0, (unsigned int)(colon - rest))
-                                : probe.remoteIP().toString();
-                if (foundIp.length() > 0) {
-                    found = true;
-                    break;
+            if (n > 0) {
+                buf[n] = '\0';
+                if (strncmp(buf, "ESPYT_COMPANION:", 16) == 0) {
+                    const char* rest = buf + 16;
+                    const char* colon = strchr(rest, ':');
+                    foundIp = colon ? String(rest).substring(0, (unsigned int)(colon - rest))
+                                    : probe.remoteIP().toString();
+                    if (foundIp.length() > 0) {
+                        found = true;
+                        break;
+                    }
                 }
             }
         }

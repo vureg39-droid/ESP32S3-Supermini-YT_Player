@@ -202,10 +202,24 @@ void HskEngine::recomputeMasteredLocked() {
 
 void HskEngine::saveSrs() {
     if (!_srs || _cardCount == 0) return;
-    File f = LittleFS.open("/hsk/srs.bin", "w");
+    size_t bytes = (size_t)_cardCount * sizeof(HskSrsRec);
+    File f = LittleFS.open("/hsk/srs.tmp", "w");
     if (f) {
-        f.write((const uint8_t*)_srs, (size_t)_cardCount * sizeof(HskSrsRec));
+        size_t w = f.write((const uint8_t*)_srs, bytes);
         f.close();
+        if (w == bytes) {
+            LittleFS.remove("/hsk/srs.bin");
+            if (LittleFS.rename("/hsk/srs.tmp", "/hsk/srs.bin")) {
+                _srsDirty = false;
+                return;
+            }
+        }
+        LittleFS.remove("/hsk/srs.tmp");
+    }
+    File fb = LittleFS.open("/hsk/srs.bin", "w");
+    if (fb) {
+        fb.write((const uint8_t*)_srs, bytes);
+        fb.close();
     }
     _srsDirty = false;
 }
@@ -1074,7 +1088,9 @@ void HskEngine::tick() {
         int fd = _client.fd();
         if (fd >= 0) {
             int ka = 1, kaIdle = 5, kaIntvl = 2, kaCnt = 3;
+            struct timeval sndTo{1, 0};
             setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &ka, sizeof(ka));
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sndTo, sizeof(sndTo));
             setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &kaIdle, sizeof(kaIdle));
             setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &kaIntvl, sizeof(kaIntvl));
             setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &kaCnt, sizeof(kaCnt));
@@ -1205,4 +1221,43 @@ String HskEngine::levelStatsJson() const {
     String out;
     serializeJson(doc, out);
     return out;
+}
+
+bool HskEngine::getPreviewCard(String& outHz, String& outPy, String& outMn, uint8_t& outLevel, bool& outLiveStudy) const {
+    if (!isReady() || !_tsvBuf || !_cards || !_srs || _cardCount == 0) return false;
+    uint32_t idx = 0;
+    if (_clientConnected &&
+        (_scr == "front" || _scr == "back" || _scr == "example" || _scr == "quiz") &&
+        _curCard < _cardCount) {
+        outLiveStudy = true;
+        idx = _curCard;
+    } else {
+        outLiveStudy = false;
+        uint8_t cat = _activeCat;
+        uint32_t matchCnt = 0;
+        for (uint32_t i = 0; i < _cardCount; ++i) {
+            if (cat == 0 || _cards[i].level == cat) matchCnt++;
+        }
+        if (matchCnt == 0) {
+            cat = 0;
+            matchCnt = _cardCount;
+        }
+        uint32_t slot = (millis() / 30000UL) % matchCnt;
+        uint32_t seen = 0;
+        for (uint32_t i = 0; i < _cardCount; ++i) {
+            if (cat == 0 || _cards[i].level == cat) {
+                if (seen == slot) {
+                    idx = i;
+                    break;
+                }
+                seen++;
+            }
+        }
+    }
+    const HskCardRec& c = _cards[idx];
+    outHz    = String(_tsvBuf + c.hzOff);
+    outPy    = String(_tsvBuf + c.pyOff);
+    outMn    = String(_tsvBuf + c.mnOff);
+    outLevel = c.level;
+    return outHz.length() > 0;
 }

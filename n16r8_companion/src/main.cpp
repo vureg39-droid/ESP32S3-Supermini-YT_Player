@@ -26,6 +26,8 @@ static WiFiUDP discUdp;
 static IPAddress lastPcIp;
 static uint32_t lastPcProbeMs = 0;
 static volatile bool s_needNetRefresh = false;
+static bool s_hasSavedRouter = false;
+static uint32_t s_apEnteredMs = 0;
 
 static void triggerWifiPortal() {
     Serial.println("[WIFI] Opening N16R8-Companion-Setup portal...");
@@ -39,6 +41,7 @@ static void triggerWifiPortal() {
 
 static void connectWifi() {
     WiFi.mode(WIFI_STA);
+    WiFi.persistent(false);
     WiFi.setAutoReconnect(true);
     WiFi.setSleep(false);
     esp_wifi_set_ps(WIFI_PS_NONE);
@@ -50,6 +53,7 @@ static void connectWifi() {
     prefs.end();
 
     if (forcePortal) {
+        WiFi.persistent(true);
         oled.showPortalBanner();
         WiFiManager wm;
         wm.setConfigPortalTimeout(180);
@@ -57,16 +61,26 @@ static void connectWifi() {
         ESP.restart();
     }
 
-    // Prioritize latest Wi-Fi credentials saved in NVS
+    wifi_config_t staCfg{};
+    if (esp_wifi_get_config(WIFI_IF_STA, &staCfg) == ESP_OK && staCfg.sta.ssid[0] != '\0') {
+        const char* saved = reinterpret_cast<const char*>(staCfg.sta.ssid);
+        if (strcmp(saved, "YOUR_WIFI_SSID") != 0 && strcmp(saved, "N16R8-Direct") != 0) {
+            s_hasSavedRouter = true;
+        }
+    }
+
+    // Prioritize latest Wi-Fi credentials saved in NVS (12s wait)
     WiFi.begin();
     uint32_t t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && (millis() - t0 < 8000UL)) {
+    while (WiFi.status() != WL_CONNECTED && (millis() - t0 < 12000UL)) {
         oled.tick(millis());
         delay(100);
     }
 
-    // Fallback to compile-time Wi-Fi if NVS has no valid/reachable network
-    if (WiFi.status() != WL_CONNECTED && strlen(WIFI_SSID) > 0) {
+    // Fallback to compile-time Wi-Fi only if real credentials are configured
+    if (WiFi.status() != WL_CONNECTED &&
+        strlen(WIFI_SSID) > 0 && strcmp(WIFI_SSID, "YOUR_WIFI_SSID") != 0) {
+        s_hasSavedRouter = true;
         WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
         t0 = millis();
         while (WiFi.status() != WL_CONNECTED && (millis() - t0 < 6000UL)) {
@@ -79,11 +93,22 @@ static void connectWifi() {
         Serial.println("[WIFI] Router unreachable, starting N16R8-Direct SoftAP fallback (192.168.4.1)...");
         WiFi.mode(WIFI_AP);
         WiFi.softAP("N16R8-Direct", "12345678");
+        s_apEnteredMs = millis();
         Serial.printf("[WIFI] SoftAP Ready IP=%s\n", WiFi.softAPIP().toString().c_str());
     } else {
+        s_hasSavedRouter = true;
         Serial.printf("[WIFI] Connected IP=%s RSSI=%d\n",
                       WiFi.localIP().toString().c_str(), WiFi.RSSI());
     }
+}
+
+static void handleBootButton(uint32_t nowMs);
+static void serviceDiscUdp();
+
+static void serviceBackgroundTick(uint32_t nowMs) {
+    handleBootButton(nowMs);
+    serviceDiscUdp();
+    hskEngine.tick();
 }
 
 void setup() {
@@ -125,14 +150,47 @@ void setup() {
     airplay.startTask();
     httpsWorker.setBusyCheck([]() -> bool { return hskEngine.isStreamingTts() || airplay.isActive(); });
     httpsWorker.startTask();
+    portal.setBgTickCallback(serviceBackgroundTick);
     portal.begin(&store, &httpsWorker, &oled, &hskEngine, &airplay, triggerWifiPortal);
     s_needNetRefresh = false; // Initial connectWifi() already registered mDNS above
 }
 
 static void maintainWifi(uint32_t nowMs) {
     static uint32_t lastReconnectMs = 0;
+    static uint8_t  staFailCount = 0;
+    static uint32_t lastApProbeMs = 0;
+
+    if (WiFi.getMode() == WIFI_AP) {
+        if (s_hasSavedRouter && WiFi.softAPgetStationNum() == 0 &&
+            (nowMs - s_apEnteredMs >= 60000UL) &&
+            (lastApProbeMs == 0 || (nowMs - lastApProbeMs >= 60000UL))) {
+            lastApProbeMs = nowMs;
+            Serial.println("[WIFI] Re-probing saved router from SoftAP...");
+            WiFi.persistent(false);
+            WiFi.mode(WIFI_STA);
+            WiFi.setSleep(false);
+            esp_wifi_set_ps(WIFI_PS_NONE);
+            WiFi.begin();
+            uint32_t t0 = millis();
+            while (WiFi.status() != WL_CONNECTED && (millis() - t0 < 8000UL)) {
+                oled.tick(millis());
+                delay(100);
+            }
+            if (WiFi.status() != WL_CONNECTED) {
+                WiFi.mode(WIFI_AP);
+                WiFi.softAP("N16R8-Direct", "12345678");
+                s_apEnteredMs = millis();
+            } else {
+                staFailCount = 0;
+                s_needNetRefresh = true;
+            }
+        }
+        return;
+    }
+
     if (WiFi.getMode() != WIFI_STA) return;
     if (WiFi.status() == WL_CONNECTED) {
+        staFailCount = 0;
         if (s_needNetRefresh) {
             s_needNetRefresh = false;
             MDNS.end();
@@ -148,8 +206,15 @@ static void maintainWifi(uint32_t nowMs) {
     }
     if (nowMs - lastReconnectMs >= 10000UL) {
         lastReconnectMs = nowMs;
-        Serial.println("[WIFI] Link lost, reconnecting...");
-        WiFi.reconnect();
+        staFailCount++;
+        Serial.printf("[WIFI] Link lost, reconnecting (#%u)...\n", (unsigned)staFailCount);
+        WiFi.persistent(false);
+        if ((staFailCount % 3U) == 0U) {
+            WiFi.disconnect(false);
+            WiFi.begin();
+        } else {
+            WiFi.reconnect();
+        }
     }
 }
 
@@ -237,6 +302,31 @@ static void probePcServer(uint32_t nowMs) {
     sendCompanionHelloTo(bcast, PC_DISCOVER_UDP_PORT);
 }
 
+static void serviceDiscUdp() {
+    int dLen = discUdp.parsePacket();
+    while (dLen > 0) {
+        if (dLen < 128) {
+            char buf[128];
+            int n = discUdp.read(buf, sizeof(buf) - 1);
+            if (n > 0) {
+                buf[n] = '\0';
+                bool canReply = (WiFi.status() == WL_CONNECTED || WiFi.getMode() == WIFI_AP || WiFi.getMode() == WIFI_AP_STA);
+                if (strncmp(buf, "ESPYT_COMPANION_DISCOVER", 24) == 0 && canReply) {
+                    airplay.noteSuperMiniIp(discUdp.remoteIP());
+                    sendCompanionHelloTo(discUdp.remoteIP(), discUdp.remotePort());
+                } else if (strncmp(buf, "ESPYT_SERVER:", 13) == 0 && WiFi.status() == WL_CONNECTED) {
+                    lastPcIp = discUdp.remoteIP();
+                    oled.markPcAlive(lastPcIp.toString());
+                    sendCompanionHelloTo(lastPcIp, PC_DISCOVER_UDP_PORT);
+                }
+            }
+        } else {
+            discUdp.flush();
+        }
+        dLen = discUdp.parsePacket();
+    }
+}
+
 void loop() {
     uint32_t now = millis();
     maintainWifi(now);
@@ -248,34 +338,17 @@ void loop() {
         if (tLen < 1024) {
             char buf[1024];
             int n = teleUdp.read(buf, sizeof(buf) - 1);
-            buf[n] = '\0';
-            oled.updateTelemetry(String(buf));
+            if (n > 0) {
+                buf[n] = '\0';
+                oled.updateTelemetry(String(buf));
+            }
         } else {
             teleUdp.flush();
         }
         tLen = teleUdp.parsePacket();
     }
 
-    int dLen = discUdp.parsePacket();
-    while (dLen > 0) {
-        if (dLen < 128) {
-            char buf[128];
-            int n = discUdp.read(buf, sizeof(buf) - 1);
-            buf[n] = '\0';
-            bool canReply = (WiFi.status() == WL_CONNECTED || WiFi.getMode() == WIFI_AP || WiFi.getMode() == WIFI_AP_STA);
-            if (strncmp(buf, "ESPYT_COMPANION_DISCOVER", 24) == 0 && canReply) {
-                airplay.noteSuperMiniIp(discUdp.remoteIP());
-                sendCompanionHelloTo(discUdp.remoteIP(), discUdp.remotePort());
-            } else if (strncmp(buf, "ESPYT_SERVER:", 13) == 0 && WiFi.status() == WL_CONNECTED) {
-                lastPcIp = discUdp.remoteIP();
-                oled.markPcAlive(lastPcIp.toString());
-                sendCompanionHelloTo(lastPcIp, PC_DISCOVER_UDP_PORT);
-            }
-        } else {
-            discUdp.flush();
-        }
-        dLen = discUdp.parsePacket();
-    }
+    serviceDiscUdp();
 
     portal.handleClient();
     hskEngine.tick();

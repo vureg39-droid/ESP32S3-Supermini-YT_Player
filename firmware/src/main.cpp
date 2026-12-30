@@ -658,15 +658,24 @@ void setup() {
 
     bool wifiOk = false;
     if (forcePortal) {
+        WiFi.persistent(true);
         wifiOk = wm.startConfigPortal("ESP32-YouTube-Setup");
     } else {
         wm.setConfigPortalTimeout(10); // Don't hang offline if router absent; check N16R8-Direct SoftAP below
         wifiOk = wm.autoConnect("ESP32-YouTube-Setup");
-        if (!wifiOk && routerSsid.length() > 0) {
-            // Re-ensure NVS router wasn't clobbered before trying N16R8-Direct
+        if (!wifiOk && routerSsid.length() > 0 && WiFi.SSID() != routerSsid) {
+            ui.bootTermStatus("WiFi", (String(" ") + routerSsid).c_str());
+            WiFi.persistent(true);
+            WiFi.begin(routerSsid.c_str(), routerPass.c_str());
+            uint32_t tRouter = millis();
+            while (WiFi.status() != WL_CONNECTED && (millis() - tRouter < 6000UL)) {
+                delay(150);
+            }
+            wifiOk = (WiFi.status() == WL_CONNECTED);
         }
         if (!wifiOk) {
             ui.bootTermStatus("WiFi", "N16R8-Direct...");
+            WiFi.persistent(false);
             WiFi.begin("N16R8-Direct", "12345678");
             uint32_t tAp = millis();
             while (WiFi.status() != WL_CONNECTED && (millis() - tAp < 5500UL)) {

@@ -11,6 +11,7 @@
 class WebPortal {
 public:
     void begin(CompanionStore* store, HttpsWorker* https, OledDashboard* oled, HskEngine* hsk, AirPlayReceiver* airplay = nullptr, void (*onWifiReset)() = nullptr);
+    void setBgTickCallback(void (*fn)(uint32_t)) { _bgTick = fn; }
     void handleClient();
 
 private:
@@ -21,6 +22,7 @@ private:
     HskEngine*       _hsk     = nullptr;
     AirPlayReceiver* _airplay = nullptr;
     void (*_onWifiReset)() = nullptr;
+    void (*_bgTick)(uint32_t) = nullptr;
 
     static constexpr size_t UP_BUF_SZ = 16384;
     File     _upFile;

@@ -152,6 +152,7 @@ bool LilyClient::connectTo(const String& ip, uint16_t port, bool saveAsLilyIp) {
     _justDisconnected = false;
     _autoTtsPending = false;
     _lastRxMs = millis();
+    _lastPingSentMs = _lastRxMs;
 
     if (saveAsLilyIp && _savedIp != ip) {
         _savedIp = ip;
@@ -365,9 +366,13 @@ void LilyClient::poll() {
         return;
     }
 
-    if (now - _lastRxMs > 8500UL) {
+    if (now - _lastRxMs > 12000UL) {
         handleDisconnectEvent();
         return;
+    }
+    if ((now - _lastRxMs >= 4500UL) && (now - _lastPingSentMs >= 2500UL)) {
+        _lastPingSentMs = now;
+        if (!sendPacket(LILY_PKT_PING, nullptr, 0)) return;
     }
 
     int maxPkts = 16;

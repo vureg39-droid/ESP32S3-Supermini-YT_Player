@@ -201,42 +201,232 @@ String truncateUtf8(lgfx::LGFX_Sprite* s, const String& text, int maxW) {
     return text.substring(0, lastOk) + "...";
 }
 
-void drawWrappedUtf8(lgfx::LGFX_Sprite* s, const String& text, int x, int y, int maxW, int lineH, int maxLines, uint16_t fg, uint16_t bg) {
-    s->setFont(fontSmall());
-    s->setTextDatum(TL_DATUM);
-    s->setTextColor(fg, bg);
+inline bool isCjkCodepoint(uint32_t cp) {
+    return (cp >= 0x2E80 && cp <= 0x9FFF) ||
+           (cp >= 0xF900 && cp <= 0xFAFF) ||
+           (cp >= 0xFF00 && cp <= 0xFFEF);
+}
 
-    String rem = text;
-    rem.trim();
-    for (int line = 0; line < maxLines && rem.length() > 0; ++line) {
-        if (s->textWidth(rem) <= maxW) {
-            s->drawString(rem, x, y + line * lineH);
-            break;
+inline bool isSkipSymbol(uint32_t cp) {
+    return (cp >= 0x1F000) || (cp >= 0x2600 && cp <= 0x27BF) || (cp == 0xFE0F) || (cp == 0x200D);
+}
+
+void decodeUtf8(const String& text, std::vector<uint32_t>& out, bool normalizeNewlines = false) {
+    out.clear();
+    const unsigned char* s = (const unsigned char*)text.c_str();
+    size_t i = 0, len = text.length();
+    out.reserve(len);
+    while (i < len) {
+        uint32_t cp = 0;
+        uint8_t c = s[i];
+        if (c < 0x80) {
+            cp = c;
+            i++;
+        } else if ((c & 0xE0) == 0xC0 && i + 1 < len) {
+            cp = ((c & 0x1F) << 6) | (s[i + 1] & 0x3F);
+            i += 2;
+        } else if ((c & 0xF0) == 0xE0 && i + 2 < len) {
+            cp = ((c & 0x0F) << 12) | ((s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F);
+            i += 3;
+        } else if ((c & 0xF8) == 0xF0 && i + 3 < len) {
+            cp = ((c & 0x07) << 18) | ((s[i + 1] & 0x3F) << 12) | ((s[i + 2] & 0x3F) << 6) | (s[i + 3] & 0x3F);
+            i += 4;
+        } else {
+            i++;
+            continue;
         }
-        if (line == maxLines - 1) {
-            s->drawString(truncateUtf8(s, rem, maxW), x, y + line * lineH);
-            break;
+        if (cp == '\r') continue;
+        if (cp == '\n') {
+            if (normalizeNewlines) out.push_back(' ');
+            continue;
         }
-        const char* raw = rem.c_str();
-        size_t len = rem.length();
-        size_t pos = 0;
-        size_t lastFit = 0;
-        size_t lastSpace = 0;
-        while (pos < len) {
-            size_t clen = nextUtf8Len(raw + pos);
-            if (pos + clen > len) break;
-            if (raw[pos] == ' ') lastSpace = pos;
-            String cand = rem.substring(0, pos + clen);
-            if (s->textWidth(cand) > maxW) break;
-            pos += clen;
-            lastFit = pos;
+        if (!isSkipSymbol(cp)) out.push_back(cp);
+    }
+}
+
+void appendUtf8Cp(String& out, uint32_t cp) {
+    if (cp < 0x80) {
+        out += (char)cp;
+    } else if (cp < 0x800) {
+        out += (char)(0xC0 | (cp >> 6));
+        out += (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        out += (char)(0xE0 | (cp >> 12));
+        out += (char)(0x80 | ((cp >> 6) & 0x3F));
+        out += (char)(0x80 | (cp & 0x3F));
+    } else {
+        out += (char)(0xF0 | (cp >> 18));
+        out += (char)(0x80 | ((cp >> 12) & 0x3F));
+        out += (char)(0x80 | ((cp >> 6) & 0x3F));
+        out += (char)(0x80 | (cp & 0x3F));
+    }
+}
+
+String encodeUtf8Range(const std::vector<uint32_t>& cps, size_t from, size_t to) {
+    String out;
+    if (to > cps.size()) to = cps.size();
+    out.reserve((to > from) ? (to - from) * 3U : 0U);
+    for (size_t i = from; i < to; ++i) {
+        appendUtf8Cp(out, cps[i]);
+    }
+    return out;
+}
+
+int countCjkCodepoints(const String& text) {
+    std::vector<uint32_t> cps;
+    decodeUtf8(text, cps, true);
+    int cnt = 0;
+    for (uint32_t cp : cps) {
+        if (isCjkCodepoint(cp)) cnt++;
+    }
+    return cnt;
+}
+
+int measureMixedWidth(lgfx::LGFX_Sprite* s, const std::vector<uint32_t>& cps,
+                      size_t from, size_t to,
+                      const lgfx::IFont* vnFont, const lgfx::IFont* cjkFont) {
+    if (!s || from >= to || from >= cps.size()) return 0;
+    if (to > cps.size()) to = cps.size();
+    int total = 0;
+    size_t i = from;
+    while (i < to) {
+        bool cjk = isCjkCodepoint(cps[i]);
+        size_t j = i + 1;
+        while (j < to && isCjkCodepoint(cps[j]) == cjk) j++;
+        s->setFont(cjk ? cjkFont : vnFont);
+        total += s->textWidth(encodeUtf8Range(cps, i, j));
+        i = j;
+    }
+    return total;
+}
+
+void drawMixedRuns(lgfx::LGFX_Sprite* s, const std::vector<uint32_t>& cps,
+                   size_t from, size_t to, int x, int yMid,
+                   uint16_t fg, uint16_t bg,
+                   const lgfx::IFont* vnFont, const lgfx::IFont* cjkFont) {
+    if (!s || from >= to || from >= cps.size()) return;
+    if (to > cps.size()) to = cps.size();
+    s->setTextDatum(ML_DATUM);
+    s->setTextColor(fg, bg);
+    int curX = x;
+    size_t i = from;
+    while (i < to) {
+        bool cjk = isCjkCodepoint(cps[i]);
+        size_t j = i + 1;
+        while (j < to && isCjkCodepoint(cps[j]) == cjk) j++;
+        s->setFont(cjk ? cjkFont : vnFont);
+        String seg = encodeUtf8Range(cps, i, j);
+        s->drawString(seg, curX, yMid);
+        curX += s->textWidth(seg);
+        i = j;
+    }
+}
+
+void drawMixedLine(lgfx::LGFX_Sprite* s, const String& text, int x, int yMid, int maxW,
+                   uint16_t fg, uint16_t bg, bool centered = false, bool large = false,
+                   const lgfx::IFont* cjkOverride = nullptr) {
+    if (!s || text.length() == 0 || maxW <= 8) return;
+    const lgfx::IFont* vnFont  = large ? fontLarge() : fontSmall();
+    const lgfx::IFont* cjkFont = cjkOverride ? cjkOverride : (const lgfx::IFont*)&fonts::efontCN_16;
+
+    std::vector<uint32_t> cps;
+    decodeUtf8(text, cps, true);
+    while (!cps.empty() && cps.back() == ' ') cps.pop_back();
+    if (cps.empty()) return;
+
+    int fullW = measureMixedWidth(s, cps, 0, cps.size(), vnFont, cjkFont);
+    if (fullW <= maxW) {
+        int drawX = centered ? (x + (maxW - fullW) / 2) : x;
+        drawMixedRuns(s, cps, 0, cps.size(), drawX, yMid, fg, bg, vnFont, cjkFont);
+        return;
+    }
+
+    s->setFont(vnFont);
+    int ellW = s->textWidth("...");
+    size_t lo = 1, hi = cps.size(), best = 0;
+    while (lo <= hi) {
+        size_t mid = (lo + hi) >> 1;
+        int w = measureMixedWidth(s, cps, 0, mid, vnFont, cjkFont);
+        if (w + ellW <= maxW) {
+            best = mid;
+            lo = mid + 1;
+        } else {
+            if (mid == 0) break;
+            hi = mid - 1;
         }
-        size_t cut = (lastSpace > 0) ? lastSpace : max((size_t)1, lastFit);
-        String piece = rem.substring(0, cut);
-        piece.trim();
-        s->drawString(piece, x, y + line * lineH);
-        rem = rem.substring(cut);
-        rem.trim();
+    }
+    int drawW = ellW + (best > 0 ? measureMixedWidth(s, cps, 0, best, vnFont, cjkFont) : 0);
+    int drawX = centered ? (x + max(0, (maxW - drawW) / 2)) : x;
+    if (best > 0) {
+        drawMixedRuns(s, cps, 0, best, drawX, yMid, fg, bg, vnFont, cjkFont);
+        drawX += measureMixedWidth(s, cps, 0, best, vnFont, cjkFont);
+    }
+    s->setFont(vnFont);
+    s->setTextDatum(ML_DATUM);
+    s->setTextColor(fg, bg);
+    s->drawString("...", drawX, yMid);
+}
+
+void drawMixedWrapped(lgfx::LGFX_Sprite* s, const String& text, int x, int topY, int maxW,
+                      int lineH, int maxLines, uint16_t fg, uint16_t bg,
+                      bool large = false, bool centered = false,
+                      const lgfx::IFont* cjkOverride = nullptr) {
+    if (!s || text.length() == 0 || maxW <= 16 || maxLines <= 0) return;
+    const lgfx::IFont* vnFont  = large ? fontLarge() : fontSmall();
+    const lgfx::IFont* cjkFont = cjkOverride ? cjkOverride : (const lgfx::IFont*)&fonts::efontCN_16;
+
+    std::vector<uint32_t> cps;
+    decodeUtf8(text, cps, true);
+    if (cps.empty()) return;
+
+    std::vector<std::vector<uint32_t>> lines;
+    size_t pos = 0;
+    while (pos < cps.size() && (int)lines.size() < maxLines) {
+        while (pos < cps.size() && cps[pos] == ' ') pos++;
+        if (pos >= cps.size()) break;
+
+        size_t curEnd = pos;
+        size_t lastSpace = pos;
+        int curW = 0;
+        while (curEnd < cps.size()) {
+            uint32_t cp = cps[curEnd];
+            if (cp == ' ') lastSpace = curEnd;
+            s->setFont(isCjkCodepoint(cp) ? cjkFont : vnFont);
+            String oneChar;
+            appendUtf8Cp(oneChar, cp);
+            int cw = s->textWidth(oneChar);
+            if (curW + cw > maxW && curEnd > pos) {
+                if (lastSpace > pos && !isCjkCodepoint(cp)) {
+                    curEnd = lastSpace;
+                }
+                break;
+            }
+            curW += cw;
+            curEnd++;
+        }
+        std::vector<uint32_t> ln(cps.begin() + pos, cps.begin() + curEnd);
+        while (!ln.empty() && ln.back() == ' ') ln.pop_back();
+        if (!ln.empty()) lines.push_back(std::move(ln));
+        pos = curEnd;
+    }
+
+    if (pos < cps.size() && !lines.empty()) {
+        std::vector<uint32_t>& last = lines.back();
+        s->setFont(vnFont);
+        int ellW = s->textWidth("...");
+        while (last.size() > 1 && measureMixedWidth(s, last, 0, last.size(), vnFont, cjkFont) + ellW > maxW) {
+            last.pop_back();
+        }
+        last.push_back('.');
+        last.push_back('.');
+        last.push_back('.');
+    }
+
+    for (size_t li = 0; li < lines.size(); ++li) {
+        int lw = measureMixedWidth(s, lines[li], 0, lines[li].size(), vnFont, cjkFont);
+        int drawX = centered ? (x + max(0, (maxW - lw) / 2)) : x;
+        int yMid = topY + (int)li * lineH + lineH / 2;
+        drawMixedRuns(s, lines[li], 0, lines[li].size(), drawX, yMid, fg, bg, vnFont, cjkFont);
     }
 }
 
@@ -356,7 +546,7 @@ bool OledDashboard::begin(CompanionStore* store, HttpsWorker* https, HskEngine* 
             s.setTextColor(C_SUB, C_CARD);
             s.drawString("Đang kết nối Wi-Fi...", 120, 154);
             s.pushSprite(0, 0);
-            Serial.printf("[TFT] ST7789 240x240 ready (PSRAM sprite OK, VN fonts %s, BL=%u)\n",
+            Serial.printf("[TFT] ST7789 240x240 ready (PSRAM sprite OK, VN+CN fonts %s, BL=%u)\n",
                           s_fontsLoaded ? "OK" : "FALLBACK", (unsigned)BL_ACTIVE);
         } else {
             Serial.println("[TFT] ST7789 sprite alloc FAILED");
@@ -388,7 +578,7 @@ void OledDashboard::updateTelemetry(const String& json) {
     JsonDocument doc;
     if (deserializeJson(doc, json)) return;
     bool playingNow = doc["playing"] | false;
-    xSemaphoreTake(_mtx, portMAX_DELAY);
+    if (_mtx) xSemaphoreTake(_mtx, portMAX_DELAY);
     _tele.playing    = playingNow;
     _tele.paused     = doc["paused"] | false;
     _tele.espOnline  = doc["esp_online"] | false;
@@ -407,7 +597,7 @@ void OledDashboard::updateTelemetry(const String& json) {
     }
     _tele.lastRxMs = millis();
     _tele.lastFullTeleMs = _tele.lastRxMs;
-    xSemaphoreGive(_mtx);
+    if (_mtx) xSemaphoreGive(_mtx);
 
     if (playingNow && !_wasPcPlaying) {
         wakeDisplay();
@@ -416,12 +606,12 @@ void OledDashboard::updateTelemetry(const String& json) {
 }
 
 void OledDashboard::markPcAlive(const String& pcIp) {
-    xSemaphoreTake(_mtx, portMAX_DELAY);
+    if (_mtx) xSemaphoreTake(_mtx, portMAX_DELAY);
     _tele.lastRxMs = millis();
     if ((_tele.host.isEmpty() || _tele.host == "PC") && pcIp.length() > 0) {
         _tele.host = pcIp;
     }
-    xSemaphoreGive(_mtx);
+    if (_mtx) xSemaphoreGive(_mtx);
 }
 
 bool OledDashboard::isPcOnline() const {
@@ -433,9 +623,9 @@ bool OledDashboard::hasLiveTelemetry(uint32_t nowMs) const {
 }
 
 PcLiveTelemetry OledDashboard::getTelemetryCopy() {
-    xSemaphoreTake(_mtx, portMAX_DELAY);
+    if (_mtx) xSemaphoreTake(_mtx, portMAX_DELAY);
     PcLiveTelemetry copy = _tele;
-    xSemaphoreGive(_mtx);
+    if (_mtx) xSemaphoreGive(_mtx);
     return copy;
 }
 
@@ -674,7 +864,7 @@ void OledDashboard::drawCurrentPage(uint32_t nowMs) {
     s->drawFastHLine(12, 28, 216, C_BORDER);
 
     // 2. Main Body (y = 36..218)
-    if (_page == 0 || apOn) {
+    if (_page == 0 || (apOn && _autoCycle)) {
         if (apOn) {
             String apTitle = _airplay->getTitle();
             String apArtist = _airplay->getArtist();
@@ -693,17 +883,15 @@ void OledDashboard::drawCurrentPage(uint32_t nowMs) {
             s->setTextColor(apLinked ? C_GREEN : C_AMBER, C_CARD);
             s->drawString(apLinked ? "S3 OK" : "Đợi S3", 216, 54);
 
-            drawWrappedUtf8(s, apTitle.length() ? apTitle : String("AirPlay Audio"), 22, 74, 196, 19, 2, C_TEXT, C_CARD);
+            drawMixedWrapped(s, apTitle.length() ? apTitle : String("AirPlay Audio"), 22, 74, 196, 20, 2, C_TEXT, C_CARD, false, false, &fonts::efontCN_16);
 
-            s->setFont(fontSmall());
-            s->setTextDatum(TL_DATUM);
-            s->setTextColor(C_SUB, C_CARD);
-            s->drawString(truncateUtf8(s, apArtist.length() ? apArtist : String("iPhone"), 196), 22, 118);
+            drawMixedLine(s, apArtist.length() ? apArtist : String("iPhone"), 22, 126, 196, C_SUB, C_CARD, false, false, &fonts::efontCN_16);
 
             drawSlimBar(s, 22, 146, 196, 8, (float)apVol, C_CYAN);
 
             char vb[36];
             snprintf(vb, sizeof(vb), "Âm lượng: %u%% · Gói: %lu", (unsigned)apVol, (unsigned long)_airplay->getRxPkts());
+            s->setFont(fontSmall());
             s->setTextDatum(MC_DATUM);
             s->setTextColor(C_TEXT, C_CARD);
             s->drawString(truncateUtf8(s, vb, 200), 120, 172);
@@ -726,7 +914,7 @@ void OledDashboard::drawCurrentPage(uint32_t nowMs) {
             s->setTextColor(C_SUB, C_CARD);
             s->drawString(rateBuf, 216, 54);
 
-            drawWrappedUtf8(s, t.title, 22, 74, 196, 19, 2, C_TEXT, C_CARD);
+            drawMixedWrapped(s, t.title, 22, 72, 196, 20, 2, C_TEXT, C_CARD, false, false, &fonts::efontCN_16);
 
             float progPct = (t.durSec > 0) ? ((float)t.posSec * 100.0f / (float)t.durSec) : 0.0f;
             drawSlimBar(s, 22, 126, 196, 8, progPct, C_CYAN);
@@ -936,7 +1124,7 @@ void OledDashboard::drawCurrentPage(uint32_t nowMs) {
 
         String news = _https ? _https->getFirstHeadline() : "";
         if (news.isEmpty()) news = "Đang tải tin tức mới nhất từ VNExpress...";
-        drawWrappedUtf8(s, news, 22, 148, 196, 19, 3, C_TEXT, C_CARD);
+        drawMixedWrapped(s, news, 22, 148, 196, 19, 3, C_TEXT, C_CARD, false, false, &fonts::efontCN_16);
     } else if (_page == 3) {
         // IP + Chip Temp
         String ipStr = (WiFi.getMode() == WIFI_AP) ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
@@ -1034,42 +1222,67 @@ void OledDashboard::drawCurrentPage(uint32_t nowMs) {
             uint32_t rev   = _hsk ? _hsk->revToday() : 0;
             uint32_t nnew  = _hsk ? _hsk->newToday() : 0;
 
-            s->fillSmoothRoundRect(12, 36, 216, 86, 12, C_CARD);
-            s->drawRoundRect(12, 36, 216, 86, 12, C_BORDER);
+            s->fillSmoothRoundRect(12, 36, 216, 66, 12, C_CARD);
+            s->drawRoundRect(12, 36, 216, 66, 12, C_BORDER);
             s->setFont(fontSmall());
-            s->setTextDatum(TL_DATUM);
+            s->setTextDatum(ML_DATUM);
             s->setTextColor(C_SUB, C_CARD);
-            s->drawString("Tiến độ HSK 1-9", 22, 46);
-            char mb[32];
-            snprintf(mb, sizeof(mb), "%lu / %lu từ", (unsigned long)mast, (unsigned long)cards);
-            s->setFont(fontLarge());
-            s->setTextColor(C_GREEN, C_CARD);
-            s->drawString(mb, 22, 68);
-            float hPct = (cards > 0) ? ((float)mast * 100.0f / (float)cards) : 0.0f;
-            drawSlimBar(s, 22, 102, 196, 8, hPct, C_GREEN);
+            s->drawString("Tiến độ HSK 1-9", 22, 48);
 
-            s->fillSmoothRoundRect(12, 132, 103, 82, 12, C_CARD);
-            s->drawRoundRect(12, 132, 103, 82, 12, C_BORDER);
+            char mb[24];
+            snprintf(mb, sizeof(mb), "%lu/%lu", (unsigned long)mast, (unsigned long)cards);
+            s->setTextDatum(MR_DATUM);
+            s->setTextColor(C_GREEN, C_CARD);
+            s->drawString(mb, 218, 48);
+
+            float hPct = (cards > 0) ? ((float)mast * 100.0f / (float)cards) : 0.0f;
+            drawSlimBar(s, 22, 65, 196, 7, hPct, C_GREEN);
+
+            char stBuf[40];
+            snprintf(stBuf, sizeof(stBuf), "Ôn: %lu · Mới: %lu", (unsigned long)rev, (unsigned long)nnew);
             s->setFont(fontSmall());
             s->setTextDatum(MC_DATUM);
-            s->setTextColor(C_SUB, C_CARD);
-            s->drawString("Ôn hôm nay", 63, 150);
-            char rvb[16];
-            snprintf(rvb, sizeof(rvb), "%lu", (unsigned long)rev);
-            s->setFont(fontLarge());
             s->setTextColor(C_CYAN, C_CARD);
-            s->drawString(rvb, 63, 184);
+            s->drawString(stBuf, 120, 87);
 
-            s->fillSmoothRoundRect(125, 132, 103, 82, 12, C_CARD);
-            s->drawRoundRect(125, 132, 103, 82, 12, C_BORDER);
-            s->setFont(fontSmall());
-            s->setTextColor(C_SUB, C_CARD);
-            s->drawString("Từ mới", 176, 150);
-            char nwb[16];
-            snprintf(nwb, sizeof(nwb), "%lu", (unsigned long)nnew);
-            s->setFont(fontLarge());
-            s->setTextColor(C_AMBER, C_CARD);
-            s->drawString(nwb, 176, 184);
+            String pHz, pPy, pMn;
+            uint8_t pLvl = 1;
+            bool pLive = false;
+            bool hasPreview = (_hsk && _hsk->getPreviewCard(pHz, pPy, pMn, pLvl, pLive));
+            uint16_t cardBd = pLive ? C_CYAN : C_BORDER;
+            s->fillSmoothRoundRect(12, 108, 216, 108, 12, C_CARD);
+            s->drawRoundRect(12, 108, 216, 108, 12, cardBd);
+
+            if (hasPreview) {
+                char lvlTag[16];
+                if (pLvl >= 7) strlcpy(lvlTag, "HSK 7-9", sizeof(lvlTag));
+                else snprintf(lvlTag, sizeof(lvlTag), "HSK %u", (unsigned)pLvl);
+                char hdrBuf[40];
+                snprintf(hdrBuf, sizeof(hdrBuf), "%s · %s",
+                         pLive ? "Đang học" : "Từ vựng", lvlTag);
+                s->setFont(fontSmall());
+                s->setTextDatum(MC_DATUM);
+                s->setTextColor(pLive ? C_CYAN : C_AMBER, C_CARD);
+                s->drawString(hdrBuf, 120, 121);
+
+                bool use24 = (countCjkCodepoints(pHz) <= 7);
+                const lgfx::IFont* hzFont = use24
+                    ? (const lgfx::IFont*)&fonts::efontCN_24
+                    : (const lgfx::IFont*)&fonts::efontCN_16;
+                drawMixedLine(s, pHz, 22, 149, 196, C_TEXT, C_CARD, true, true, hzFont);
+
+                s->setFont(fontSmall());
+                s->setTextDatum(MC_DATUM);
+                s->setTextColor(C_CYAN, C_CARD);
+                s->drawString(truncateUtf8(s, pPy, 196), 120, 178);
+
+                drawMixedLine(s, pMn, 22, 198, 196, C_SUB, C_CARD, true, false, &fonts::efontCN_16);
+            } else {
+                s->setFont(fontSmall());
+                s->setTextDatum(MC_DATUM);
+                s->setTextColor(C_DIM, C_CARD);
+                s->drawString("Chưa nạp kho HSK 1-9", 120, 162);
+            }
         }
     }
 

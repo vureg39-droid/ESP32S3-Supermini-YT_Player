@@ -7530,6 +7530,10 @@ void DisplayUI::tick() {
         if (_lily->consumeDisconnected()) {
             bool wasN16 = _lily->wasN16R8Mode();
             bool ok = _lily->reconnectLast();
+            if (!ok) {
+                delay(150);
+                ok = _lily->reconnectLast();
+            }
             if (!ok && wasN16 && _net) {
                 ok = _net->rediscoverCompanion() &&
                      _lily->connectTo(_net->getCompanionIp(), COMPANION_HSK_TCP_PORT, false);

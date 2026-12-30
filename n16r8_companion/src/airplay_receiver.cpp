@@ -481,8 +481,16 @@ void AirPlayReceiver::taskLoop() {
             handleBridgeRx();
         }
 
+        uint32_t loopNow = millis();
+        if (_probeFd >= 0 && (int32_t)(loopNow - _probeStartMs) >= 15000L) {
+            closeProbeClient();
+        }
+        if (!_streaming && _rtspClientFd >= 0 && (int32_t)(loopNow - _lastActivityMs) >= 60000L) {
+            logEvent("Idle RTSP socket cleanup");
+            stopSession(true, 0);
+        }
+
         if (_streaming) {
-            uint32_t loopNow = millis();
             drainOrderedRtp(loopNow);
 
             if (_bridgeClientFd >= 0) {
@@ -546,6 +554,7 @@ void AirPlayReceiver::handleRtspAccept() {
             closeProbeClient();
             _probeFd = fd;
             _probeRxLen = 0;
+            _probeStartMs = millis();
             logEvent(String("Secondary probe RTSP accepted (") + IPAddress(cliAddr.sin_addr.s_addr).toString() + ")");
             return;
         }
@@ -631,6 +640,7 @@ void AirPlayReceiver::handleProbeData() {
         if (n > 0) {
             _probeRxLen += (uint32_t)n;
             _probeRxBuf[_probeRxLen] = '\0';
+            _probeStartMs = millis();
             while (_probeFd >= 0) {
                 const char* buf = (const char*)_probeRxBuf;
                 const char* sep = strstr(buf, "\r\n\r\n");

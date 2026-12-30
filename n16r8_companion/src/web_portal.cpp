@@ -266,6 +266,9 @@ void WebPortal::handleStatus() {
     doc["ip"]          = (WiFi.getMode() == WIFI_AP) ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
     doc["psram_total"] = ESP.getPsramSize();
     doc["psram_free"]  = ESP.getFreePsram();
+    doc["heap_free"]   = ESP.getFreeHeap();
+    doc["min_heap"]    = ESP.getMinFreeHeap();
+    doc["uptime_s"]    = millis() / 1000UL;
     doc["fs_total"]    = (uint32_t)_store->totalBytes();
     doc["fs_used"]     = (uint32_t)_store->usedBytes();
     doc["temp_c"]      = temperatureRead();
@@ -477,9 +480,14 @@ void WebPortal::handleOfflineStream() {
     int16_t pcm[256];
     uint32_t lastWriteMs = millis();
     uint32_t lastTickMs = lastWriteMs;
+    uint32_t lastBgMs = lastWriteMs;
     while (f.available() >= 132 && client.connected()) {
         if (_airplay && _airplay->isActive()) break;
         uint32_t now = millis();
+        if (_bgTick && (now - lastBgMs >= 20UL)) {
+            lastBgMs = now;
+            _bgTick(now);
+        }
         if (_oled && (now - lastTickMs >= 1000UL)) {
             lastTickMs = now;
             _oled->tick(now);

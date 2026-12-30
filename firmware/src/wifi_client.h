@@ -127,6 +127,8 @@ private:
     String        _companionIp;
     uint8_t       _compFailCount = 0;
     uint8_t       _wifiFailCount = 0;
+    uint8_t       _cachedTcpFailStreak = 0;
+    uint8_t       _serverProbeCount = 0;
     uint32_t      _lastCompanionProbeMs = 0;
     uint32_t      _lastServerDiscMs = 0;
     uint32_t      _serverDiscIntervalMs = 4000UL;

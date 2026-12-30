@@ -139,6 +139,7 @@ private:
     uint32_t  _scanStartMs = 0;
     uint32_t  _lastProbeMs = 0;
     uint32_t  _lastRxMs = 0;
+    uint32_t  _lastPingSentMs = 0;
 
     std::vector<LilyDeviceInfo> _devices;
     LilyState _state;

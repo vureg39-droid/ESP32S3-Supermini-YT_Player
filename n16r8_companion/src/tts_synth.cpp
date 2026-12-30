@@ -383,7 +383,7 @@ void initTtsSynth() {
     if (!s_ttsWakeSem)   s_ttsWakeSem   = xSemaphoreCreateBinary();
     if (!s_prefetchQ) {
         s_prefetchQ = xQueueCreate(6, sizeof(TtsPrefetchJob));
-        xTaskCreatePinnedToCore(ttsPrefetchTask, "TtsPrefetch", 10240, nullptr, 1, nullptr, 0);
+        xTaskCreatePinnedToCore(ttsPrefetchTask, "TtsPrefetch", 14336, nullptr, 1, nullptr, 0);
     }
 }
 

@@ -138,6 +138,7 @@ private:
     uint32_t          _rtspSkipRemaining = 0;
     String            _rtspSkipCseq;
     uint32_t          _probeRxLen        = 0;
+    uint32_t          _probeStartMs      = 0;
     volatile uint32_t _lastActivityMs    = 0;
     volatile uint32_t _lastRtpRxMs       = 0;
     uint32_t          _lastWakeBeaconMs  = 0;

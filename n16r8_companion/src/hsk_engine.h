@@ -59,6 +59,7 @@ public:
     bool     reloadSrsFromFlash();
     bool     ensureSrsSaved();
     bool     resetSrs(uint8_t catIdx = 0, bool notify = true);
+    bool     getPreviewCard(String& outHz, String& outPy, String& outMn, uint8_t& outLevel, bool& outLiveStudy) const;
 
 private:
     WiFiServer  _srv{8899};

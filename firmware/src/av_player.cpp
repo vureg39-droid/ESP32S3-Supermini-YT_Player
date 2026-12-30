@@ -167,6 +167,8 @@ void AVPlayer::beginStream(const StreamMeta& meta) {
     _osdVisible = false;
     _osdDirty = false;
     _pendingSlideInDir = meta.isTikTok ? meta.slideDir : 0;
+    _isAirPlay = meta.isAirPlay;
+    _isTikTok = meta.isTikTok;
     _playing = true;
 
     if (!meta.isTikTok) {
@@ -177,6 +179,8 @@ void AVPlayer::beginStream(const StreamMeta& meta) {
 void AVPlayer::endStream() {
     _playing = false;
     _paused = false;
+    _isAirPlay = false;
+    _isTikTok = false;
     _osdVisible = false;
     _osdDirty = false;
     _volOsdVisible = false;
@@ -576,7 +580,7 @@ void AVPlayer::audioTaskLoop() {
             apSlipDiv = 0;
             if (_swipeInProgress) {
                 _bassPulse = 0.0f;
-            } else if (_meta.isAirPlay) {
+            } else if (_isAirPlay) {
                 // Wait cleanly for real PCM before timing out so RTSP->RTP startup gap never causes a false underrun
                 if (_aCount > 0 && apFirstAudioMs == 0) {
                     apFirstAudioMs = millis();
@@ -594,8 +598,8 @@ void AVPlayer::audioTaskLoop() {
                     _bassPulse = 0.0f;
                 }
             } else {
-                uint32_t prebufTarget = _meta.isTikTok ? 6144U : PREBUF_BYTES;
-                uint32_t prebufTimeoutMs = _meta.isTikTok ? 420UL : 850UL;
+                uint32_t prebufTarget = _isTikTok ? 6144U : PREBUF_BYTES;
+                uint32_t prebufTimeoutMs = _isTikTok ? 420UL : 850UL;
                 if (_aCount >= prebufTarget || (millis() - _streamBeginMs) > prebufTimeoutMs) {
                     _audioStarted = true;
                     _audioRebuffering = false;
@@ -606,7 +610,7 @@ void AVPlayer::audioTaskLoop() {
                 }
             }
         } else if (_audioRebuffering) {
-            uint32_t rebufTarget = _meta.isTikTok ? 4096U : (_meta.isAirPlay ? 24255U : REBUF_BYTES);
+            uint32_t rebufTarget = _isTikTok ? 4096U : (_isAirPlay ? 24255U : REBUF_BYTES);
             if (_aCount >= rebufTarget) {
                 _audioRebuffering = false;
                 needFadeIn = true;
@@ -617,7 +621,7 @@ void AVPlayer::audioTaskLoop() {
         } else if (_aCount < MONO_BYTES) {
             // Buffer depleted: pause cleanly and rebuffer instead of 43Hz stuttering
             _audioRebuffering = true;
-            if (_meta.isAirPlay) _airplayUnderruns++;
+            if (_isAirPlay) _airplayUnderruns++;
             needFadeIn = true;
             _bassPulse = 0.0f;
         } else {
@@ -745,7 +749,7 @@ void AVPlayer::audioTaskLoop() {
 
         uint32_t got = 0;
         uint32_t samplesRead = 0;
-        if (_meta.isAirPlay && ttsSamples == 0) {
+        if (_isAirPlay && ttsSamples == 0) {
             apAvgBytes = apAvgBytes * 0.96f + (float)_aCount * 0.04f;
             apSlipDiv++;
             uint8_t period = 0;

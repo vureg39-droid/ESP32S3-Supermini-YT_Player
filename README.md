@@ -32,10 +32,10 @@ Hệ sinh thái **2 mạch ESP32-S3 + PC Python Server** giao diện **Obsidian 
 
 ### 📚 ESP32-S3 N16R8 Companion & Học tiếng Trung HSK 1–9 (`n16r8_companion/`)
 - **Màn hình TFT 1.54" 240×240 (ST7789 + LovyanGFX)**:
-  - Sprite 16-bit trên 8MB PSRAM, font tiếng Việt VLW có dấu (`14px / 19px / 50px`).
-  - **5 trang xoay vòng / khóa trang qua nút BOOT**: *Trang chủ (Đồng hồ + Thời tiết + HSK / Trạng thái đang phát)* → *Giám sát PC* → *Thời tiết & Tin mới VNExpress* → *Hệ thống (IP/PSRAM/LittleFS)* → *Tiến độ HSK 1–9 / Pomodoro*.
+  - Sprite 16-bit trên 8MB PSRAM, **font tiếng Việt VLW có dấu (`14px / 19px / 50px`) kết hợp font tiếng Trung (`efontCN_16` / `efontCN_24`)** với bộ dựng văn bản hỗn hợp Việt–Trung UTF-8 (hiển thị mượt tiêu đề nhạc AirPlay, tiêu đề YouTube/TikTok tiếng Trung, tin tức và **thẻ từ vựng Hán tự HSK cỡ 24px kèm Pinyin & nghĩa** trên Trang 5).
+  - **5 trang xoay vòng / khóa trang qua nút BOOT**: *Trang chủ (Đồng hồ + Thời tiết + HSK / Trạng thái đang phát)* → *Giám sát PC* → *Thời tiết & Tin mới VNExpress* → *Hệ thống (IP/PSRAM/LittleFS)* → *Tiến độ HSK 1–9 + Thẻ chữ Trung / Pomodoro*. (Khi khóa trang qua `BOOT`, vẫn xem được mọi trang kể cả lúc AirPlay đang phát).
   - **Đổi Wi-Fi mọi lúc bằng nút BOOT**: Nhấn giữ **`BOOT` (`GPIO 0`) 5 giây** (có thanh tiến trình trên màn hình) để mở lại cổng cấu hình Wi-Fi **`N16R8-Companion-Setup`**.
-  - **Tiết kiệm pin thông minh**: Tự giảm độ sáng đèn nền (`BL_IDLE`) sau 60s không tương tác và giảm sâu vào ban đêm (`22:30–06:30`), tự bật sáng khi kết nối SuperMini hoặc phát video.
+  - **Kết nối bền bỉ & Tiết kiệm pin thông minh**: Bảo vệ thông tin Wi-Fi router trong NVS (tự dò lại router định kỳ khi đang fallback AP), lưu `srs.bin` nguyên tử, tự giảm độ sáng (`BL_IDLE`) sau 60s không tương tác hoặc ban đêm (`22:30–06:30`), và giữ `BOOT`/LilyLink phản hồi tức thì ngay cả khi đang stream nhạc offline.
 - **Chế độ đôi trong mục `LilyGO` trên SuperMini**:
   1. **Ghép nối LilyGO T-Display-S3**: Quét UDP (`8895`), lưu IP 1 chạm (`lily_ip`), chiếu giao diện & điều khiển thẻ từ xa qua TCP (`8896`).
   2. **Kho HSK 1–9 trên N16R8** (`11.504` thẻ + `2.972` glyph Hán 48×48 + SRS lưu Flash):
@@ -168,10 +168,10 @@ esp32s3supermini-youtube-player/
 │       ├── main.cpp                # WiFi + N16R8-Direct AP fallback, mDNS, giữ BOOT 5s mở Portal
 │       ├── airplay_receiver.cpp/.h # Máy chủ RAOP/AirPlay-S3 (RSA/AES, jitter ring, bridge TCP 8897)
 │       ├── alac_decoder.cpp/.h     # Bộ giải mã âm thanh lossless ALAC thuần C++
-│       ├── hsk_engine.cpp/.h       # Bộ máy Anki HSK 1–9, Quiz, Audio Loop & LilyLink TCP 8899
+│       ├── hsk_engine.cpp/.h       # Bộ máy Anki HSK 1–9, lưu SRS nguyên tử, xem trước HSK & LilyLink TCP 8899
 │       ├── tts_synth.cpp/.h        # Tổng hợp TTS HTTPS + RAM cache + hàng đợi prefetch
 │       ├── https_worker.cpp/.h     # Đồng bộ thời tiết Open-Meteo & tin VNExpress (Core 0)
-│       ├── oled_dashboard.cpp/.h   # Giao diện ST7789 240×240 5 trang + đèn nền nghỉ/đêm
+│       ├── oled_dashboard.cpp/.h   # Giao diện ST7789 240×240 5 trang, dựng Việt–Trung (efontCN_16/24) & tiết kiệm pin
 │       ├── companion_store.cpp/.h  # Lưu trữ LittleFS & giải mã IMA-ADPCM 4:1
 │       └── web_portal.cpp/.h       # Web Portal cấu hình, nạp nhạc offline & sao lưu SRS
 ├── server/                         # PC Python Server & Web Dashboard

@@ -38,8 +38,8 @@ public:
     bool isAudioOnly() const { return _meta.audioOnly; }
     bool isLive() const { return _meta.isLive; }
     bool isPortrait() const { return _meta.portrait; }
-    bool isTikTok() const { return _meta.isTikTok; }
-    bool isAirPlay() const { return _playing && _meta.isAirPlay; }
+    bool isTikTok() const { return _isTikTok; }
+    bool isAirPlay() const { return _playing && _isAirPlay; }
     bool isAudioOutputActive() const;
     void setPaused(bool paused);
     void flushAudio();
@@ -141,6 +141,8 @@ private:
     // Playback state
     volatile bool     _playing = false;
     volatile bool     _paused = false;
+    volatile bool     _isAirPlay = false;
+    volatile bool     _isTikTok = false;
     volatile bool     _audioStarted = false;
     volatile bool     _audioRebuffering = false;
     volatile bool     _streamEnded = false;
